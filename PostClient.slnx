@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PostClient.Api/PostClient.Api.csproj" />
+    <Project Path="src/PostClient.Core/PostClient.Core.csproj" />
+    <Project Path="src/PostClient.Data/PostClient.Data.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PostClient.Core.Tests/PostClient.Core.Tests.csproj" />
+  </Folder>
+</Solution>

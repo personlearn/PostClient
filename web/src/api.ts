@@ -1,0 +1,97 @@
+import axios from 'axios'
+import type {
+  CurlParseResult,
+  EndpointDetail,
+  EndpointSummary,
+  HttpSendResult,
+  ImportResult,
+  Project,
+  RevisionInfo,
+} from './types'
+
+export const http = axios.create({ baseURL: '/api', timeout: 120000 })
+
+http.interceptors.request.use((config) => {
+  const key = localStorage.getItem('postclient_api_key')
+  if (key) config.headers['X-Api-Key'] = key
+  return config
+})
+
+export function errMsg(e: unknown): string {
+  if (axios.isAxiosError(e)) {
+    const data = e.response?.data as any
+    if (data && typeof data === 'object' && data.error) return String(data.error)
+    if (e.code === 'ECONNABORTED') return '请求超时'
+    return e.message || '请求失败'
+  }
+  const msg = (e as Error)?.message
+  return msg || '未知错误'
+}
+
+// ---------------- 项目 ----------------
+export const listProjects = () => http.get<Project[]>('/projects').then((r) => r.data)
+export const getProject = (id: string) => http.get<Project>(`/projects/${id}`).then((r) => r.data)
+export const createProject = (p: Partial<Project>) => http.post<Project>('/projects', p).then((r) => r.data)
+export const updateProject = (id: string, p: Partial<Project>) => http.put<Project>(`/projects/${id}`, p).then((r) => r.data)
+export const deleteProject = (id: string) => http.delete(`/projects/${id}`)
+
+// ---------------- 接口 ----------------
+export const listEndpoints = (projectId: string, params?: { keyword?: string; tag?: string; method?: string; page?: number; pageSize?: number }) =>
+  http.get<{ items: EndpointSummary[]; total: number }>(`/projects/${projectId}/endpoints`, { params }).then((r) => r.data)
+
+export const getEndpoint = (id: string) => http.get<EndpointDetail>(`/endpoints/${id}`).then((r) => r.data)
+export const createEndpoint = (projectId: string, ep: EndpointDetail) =>
+  http.post<EndpointDetail>(`/projects/${projectId}/endpoints`, ep).then((r) => r.data)
+export const updateEndpoint = (id: string, ep: EndpointDetail) => http.put<EndpointDetail>(`/endpoints/${id}`, ep).then((r) => r.data)
+export const deleteEndpoint = (id: string) => http.delete(`/endpoints/${id}`)
+
+// ---------------- cURL 解析 ----------------
+export const parseCurl = (curl: string) => http.post<CurlParseResult>('/curl/parse', { curl }).then((r) => r.data)
+
+// ---------------- 文档与导出 ----------------
+export const getProjectDoc = (id: string, mask = false) =>
+  http.get(`/projects/${id}/doc`, { params: { mask }, responseType: 'text', transformResponse: [(d) => d] }).then((r) => r.data as string)
+
+export const getEndpointDoc = (id: string, mask = false) =>
+  http.get(`/endpoints/${id}/doc`, { params: { mask }, responseType: 'text', transformResponse: [(d) => d] }).then((r) => r.data as string)
+
+export const getEndpointCurl = (id: string, mask = false) =>
+  http.get<{ curl: string }>(`/endpoints/${id}/curl`, { params: { mask } }).then((r) => r.data.curl)
+
+export async function downloadProjectExport(id: string, format: 'md' | 'zip' | 'jsonl', mask: boolean, filename: string) {
+  const res = await http.get(`/projects/${id}/export`, { params: { format, mask }, responseType: 'blob' })
+  triggerBlobDownload(res.data, filename)
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+export const importJsonl = (id: string, mode: 'merge' | 'replace', content: string) =>
+  http
+    .post<ImportResult>(`/projects/${id}/import`, content, { params: { mode }, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+    .then((r) => r.data)
+
+// ---------------- 在线调试 ----------------
+export interface SendRequestPayload {
+  method: string
+  url: string
+  headers: { name: string; value: string }[]
+  body?: string | null
+  timeoutMs?: number
+}
+export const sendHttpRequest = (payload: SendRequestPayload) =>
+  http.post<HttpSendResult>('/http/send', payload).then((r) => r.data)
+
+// ---------------- 变更历史 ----------------
+export const listRevisions = (id: string) => http.get<RevisionInfo[]>(`/endpoints/${id}/revisions`).then((r) => r.data)
+export const getRevision = (id: string, revId: number) => http.get<EndpointDetail>(`/endpoints/${id}/revisions/${revId}`).then((r) => r.data)
+export const restoreRevision = (id: string, revId: number) =>
+  http.post<EndpointDetail>(`/endpoints/${id}/revisions/${revId}/restore`, {}).then((r) => r.data)

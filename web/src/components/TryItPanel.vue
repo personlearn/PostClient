@@ -1,0 +1,304 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Delete, Plus, Promotion, RefreshLeft, CopyDocument } from '@element-plus/icons-vue'
+import { errMsg, sendHttpRequest } from '../api'
+import { copyText, formatBytes } from '../markdown'
+import type { EndpointDetail, HttpSendResult, Project } from '../types'
+
+interface KVRow {
+  enabled: boolean
+  name: string
+  value: string
+}
+
+const props = defineProps<{ endpoint: EndpointDetail; project?: Project }>()
+
+const baseUrl = ref(props.project?.baseUrl || '')
+const pathParams = ref<{ name: string; value: string }[]>([])
+const queryRows = ref<KVRow[]>([])
+const headerRows = ref<KVRow[]>([])
+const bodyText = ref('')
+const bodyFormRows = ref<KVRow[]>([])
+const sending = ref(false)
+const result = ref<HttpSendResult | null>(null)
+const resultTab = ref<'body' | 'headers'>('body')
+
+function init() {
+  const ep = props.endpoint
+  const req: any = ep.request || {}
+  baseUrl.value = props.project?.baseUrl || ''
+  pathParams.value = (req.pathParams || []).map((p: any) => ({ name: p.name, value: p.example || '' }))
+  queryRows.value = (req.queryParams || []).filter((q: any) => q.name).map((q: any) => ({ enabled: true, name: q.name, value: q.example || '' }))
+  headerRows.value = (req.headers || []).filter((h: any) => h.name).map((h: any) => ({ enabled: true, name: h.name, value: h.example || '' }))
+  const body = req.body || { type: 'none' }
+  bodyText.value = ''
+  bodyFormRows.value = []
+  if (body.type === 'json') {
+    bodyText.value = body.example !== undefined && body.example !== null ? JSON.stringify(body.example, null, 2) : ''
+  } else if (body.type === 'raw') {
+    bodyText.value = body.rawText || ''
+  } else if (body.type === 'urlencoded') {
+    bodyFormRows.value = (body.fields || []).filter((f: any) => f.name).map((f: any) => ({ enabled: true, name: f.name, value: f.example || '' }))
+  }
+  result.value = null
+  resultTab.value = 'body'
+}
+
+watch(() => [props.endpoint.id, props.endpoint.version, props.project?.id], init, { immediate: true })
+
+const bodyType = computed(() => props.endpoint.request?.body?.type || 'none')
+const auth = computed(() => props.endpoint.request?.auth || { type: 'none' })
+const method = computed(() => (props.endpoint.method || 'GET').toUpperCase())
+
+const finalUrl = computed(() => {
+  let path = props.endpoint.path || '/'
+  for (const p of pathParams.value) {
+    if (!p.name) continue
+    path = path.split(`{${p.name}}`).join(p.value !== '' ? encodeURIComponent(p.value) : `{${p.name}}`)
+  }
+  const origin = (baseUrl.value || '').trim().replace(/\/+$/, '')
+  const qs = queryRows.value
+    .filter((q) => q.enabled && q.name.trim())
+    .map((q) => `${encodeURIComponent(q.name.trim())}=${encodeURIComponent(q.value ?? '')}`)
+    .join('&')
+  return origin + (path.startsWith('/') ? path : '/' + path) + (qs ? '?' + qs : '')
+})
+
+function toBase64(str: string): string {
+  const bytes = new TextEncoder().encode(str)
+  let bin = ''
+  bytes.forEach((b) => (bin += String.fromCharCode(b)))
+  return btoa(bin)
+}
+
+function buildHeaders(): { name: string; value: string }[] {
+  const list = headerRows.value.filter((h) => h.enabled && h.name.trim()).map((h) => ({ name: h.name.trim(), value: h.value ?? '' }))
+  const has = (n: string) => list.some((h) => h.name.toLowerCase() === n.toLowerCase())
+  const body = props.endpoint.request?.body
+  if (bodyType.value !== 'none' && body && body.contentType && !has('Content-Type')) {
+    list.push({ name: 'Content-Type', value: body.contentType })
+  }
+  if (auth.value.type === 'bearer' && !has('Authorization')) {
+    list.push({ name: 'Authorization', value: 'Bearer ' + (auth.value.token || '') })
+  }
+  if (auth.value.type === 'basic' && !has('Authorization')) {
+    list.push({ name: 'Authorization', value: 'Basic ' + toBase64(`${auth.value.username || ''}:${auth.value.password || ''}`) })
+  }
+  return list
+}
+
+function addRow(list: KVRow[]) {
+  list.push({ enabled: true, name: '', value: '' })
+}
+function removeRow(list: KVRow[], i: number) {
+  list.splice(i, 1)
+}
+
+async function send() {
+  const url = finalUrl.value.trim()
+  if (!/^https?:\/\//i.test(url)) {
+    ElMessage.warning('请填写以 http:// 或 https:// 开头的 Base URL（可在项目设置中配置）')
+    return
+  }
+  if (/\{[^}]+\}/.test(url)) {
+    ElMessage.warning('URL 中还有未填写的 Path 参数（{...}）')
+    return
+  }
+  let body: string | null = null
+  if (method.value !== 'GET' && method.value !== 'HEAD') {
+    if (bodyType.value === 'json' || bodyType.value === 'raw') body = bodyText.value
+    else if (bodyType.value === 'urlencoded') {
+      body = bodyFormRows.value
+        .filter((r) => r.enabled && r.name.trim())
+        .map((r) => `${encodeURIComponent(r.name.trim())}=${encodeURIComponent(r.value ?? '')}`)
+        .join('&')
+    } else if (bodyType.value === 'multipart') {
+      ElMessage.warning('multipart 文件表单暂不支持页面在线发送，请复制 cURL 示例在终端执行')
+      return
+    }
+  }
+  sending.value = true
+  result.value = null
+  try {
+    result.value = await sendHttpRequest({ method: method.value, url, headers: buildHeaders(), body, timeoutMs: 30000 })
+    resultTab.value = 'body'
+  } catch (e) {
+    ElMessage.error(errMsg(e))
+  } finally {
+    sending.value = false
+  }
+}
+
+function resetBody() {
+  const b = props.endpoint.request?.body
+  if (!b) return
+  if (b.type === 'json') bodyText.value = b.example !== undefined && b.example !== null ? JSON.stringify(b.example, null, 2) : ''
+  if (b.type === 'raw') bodyText.value = b.rawText || ''
+}
+
+const prettyBody = computed(() => {
+  const r = result.value
+  if (!r || !r.ok) return ''
+  const t = r.body || ''
+  try {
+    return JSON.stringify(JSON.parse(t), null, 2)
+  } catch {
+    return t
+  }
+})
+
+const statusClass = computed(() => {
+  const s = result.value?.status || 0
+  if (s >= 200 && s < 300) return 'st-ok'
+  if (s >= 300 && s < 400) return 'st-redirect'
+  if (s >= 400 && s < 500) return 'st-warn'
+  return 'st-err'
+})
+
+async function copyBody() {
+  if (await copyText(prettyBody.value)) ElMessage.success('已复制响应体')
+}
+</script>
+
+<template>
+  <div class="tryit">
+    <div class="form-card">
+      <h3 class="section-title">请求配置</h3>
+
+      <div class="inline-fields">
+        <div class="inline-field">
+          <label>请求方法</label>
+          <span :class="['method', 'method-' + method]" style="height: 30px">{{ method }}</span>
+        </div>
+        <div class="inline-field grow">
+          <label>Base URL</label>
+          <el-input v-model="baseUrl" placeholder="https://api.example.com（可在项目设置中配置默认值）" class="mono" />
+        </div>
+      </div>
+
+      <template v-if="pathParams.length">
+        <div class="sub-head" style="margin-top: 14px"><span class="sub-title">Path 参数</span></div>
+        <div class="tryit-kv">
+          <div v-for="p in pathParams" :key="p.name" class="tryit-kv-row">
+            <code class="kv-name">{{ p.name }}</code>
+            <el-input v-model="p.value" size="small" placeholder="路径参数值（参与 URL 拼接，会自动编码）" />
+          </div>
+        </div>
+      </template>
+
+      <div class="sub-head" style="margin-top: 14px">
+        <span class="sub-title">Query 参数</span>
+        <el-button size="small" text type="primary" @click="addRow(queryRows)"><el-icon><Plus /></el-icon>添加</el-button>
+      </div>
+      <table class="edit-table" v-if="queryRows.length">
+        <thead>
+          <tr>
+            <th style="width: 44px">启用</th>
+            <th style="width: 28%">名称</th>
+            <th>值</th>
+            <th style="width: 44px"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(q, i) in queryRows" :key="i">
+            <td class="center"><el-checkbox v-model="q.enabled" /></td>
+            <td><el-input v-model="q.name" size="small" placeholder="参数名" /></td>
+            <td><el-input v-model="q.value" size="small" placeholder="参数值" /></td>
+            <td class="center"><el-button text type="danger" size="small" @click="removeRow(queryRows, i)"><el-icon><Delete /></el-icon></el-button></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="sub-head" style="margin-top: 14px">
+        <span class="sub-title">请求头</span>
+        <el-button size="small" text type="primary" @click="addRow(headerRows)"><el-icon><Plus /></el-icon>添加</el-button>
+      </div>
+      <table class="edit-table" v-if="headerRows.length">
+        <thead>
+          <tr>
+            <th style="width: 44px">启用</th>
+            <th style="width: 28%">名称</th>
+            <th>值</th>
+            <th style="width: 44px"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(h, i) in headerRows" :key="i">
+            <td class="center"><el-checkbox v-model="h.enabled" /></td>
+            <td><el-input v-model="h.name" size="small" placeholder="Header 名称" /></td>
+            <td><el-input v-model="h.value" size="small" placeholder="Header 值" /></td>
+            <td class="center"><el-button text type="danger" size="small" @click="removeRow(headerRows, i)"><el-icon><Delete /></el-icon></el-button></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="field-hint" v-if="auth.type === 'bearer' || auth.type === 'basic'">
+        已配置 {{ auth.type === 'bearer' ? 'Bearer Token' : 'HTTP Basic' }} 认证：若请求头中没有 Authorization，发送时会自动补充。
+      </div>
+
+      <template v-if="bodyType !== 'none'">
+        <div class="sub-head" style="margin-top: 14px">
+          <span class="sub-title">请求体（{{ endpoint.request.body.contentType || bodyType }}）</span>
+          <el-button v-if="bodyType === 'json' || bodyType === 'raw'" size="small" text @click="resetBody"><el-icon><RefreshLeft /></el-icon>重置为示例</el-button>
+        </div>
+        <template v-if="bodyType === 'json' || bodyType === 'raw'">
+          <el-input v-model="bodyText" type="textarea" :rows="9" class="mono" placeholder="请求体内容" spellcheck="false" />
+        </template>
+        <template v-else-if="bodyType === 'urlencoded'">
+          <div class="tryit-kv">
+            <div v-for="(f, i) in bodyFormRows" :key="i" class="tryit-kv-row">
+              <el-checkbox v-model="f.enabled" />
+              <el-input v-model="f.name" size="small" placeholder="字段名" style="width: 200px" />
+              <el-input v-model="f.value" size="small" placeholder="字段值" />
+            </div>
+            <div class="field-hint" v-if="!bodyFormRows.length">该接口没有定义表单字段，保存接口后会自动带出。</div>
+          </div>
+        </template>
+        <el-alert v-else-if="bodyType === 'multipart'" type="info" :closable="false" title="multipart 文件表单暂不支持页面在线发送，可复制接口的 cURL 示例在终端执行。" />
+      </template>
+
+      <div class="send-bar">
+        <code class="send-url mono">{{ finalUrl || '请填写 Base URL' }}</code>
+        <el-button type="primary" :loading="sending" @click="send">
+          <el-icon><Promotion /></el-icon>发送请求
+        </el-button>
+      </div>
+    </div>
+
+    <div class="form-card" v-if="result">
+      <div class="result-head">
+        <template v-if="result.ok">
+          <span :class="['status-badge', statusClass]">{{ result.status }} {{ result.statusText }}</span>
+          <span class="result-meta">耗时 {{ result.durationMs }} ms</span>
+          <span class="result-meta">大小 {{ formatBytes(result.sizeBytes) }}</span>
+          <span class="result-meta warn" v-if="result.truncated">响应体超过 2MB，已截断</span>
+        </template>
+        <template v-else>
+          <span class="status-badge st-err">请求失败</span>
+          <span class="result-meta">{{ result.error }}</span>
+        </template>
+      </div>
+
+      <template v-if="result.ok">
+        <el-tabs v-model="resultTab">
+          <el-tab-pane label="响应体" name="body">
+            <div class="resp-body-toolbar">
+              <el-button size="small" text @click="copyBody"><el-icon><CopyDocument /></el-icon>复制</el-button>
+            </div>
+            <pre class="resp-body mono">{{ prettyBody || '（空响应体）' }}</pre>
+          </el-tab-pane>
+          <el-tab-pane :label="`响应头（${result.headers.length}）`" name="headers">
+            <table class="edit-table">
+              <tbody>
+                <tr v-for="(h, i) in result.headers" :key="i">
+                  <td style="width: 34%; color: #6b7280">{{ h.name }}</td>
+                  <td class="mono" style="word-break: break-all">{{ h.value }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </el-tab-pane>
+        </el-tabs>
+      </template>
+    </div>
+  </div>
+</template>

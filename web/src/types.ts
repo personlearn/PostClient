@@ -1,0 +1,111 @@
+export interface Project {
+  id: string
+  key: string
+  name: string
+  description?: string
+  baseUrl?: string
+  createdAt: string
+  updatedAt: string
+  endpointCount?: number
+}
+
+export interface ParamDef {
+  name: string
+  type: string
+  required: boolean
+  description?: string
+  example?: string
+}
+
+export interface RequestBodyDef {
+  type: string // none | json | urlencoded | multipart | raw
+  contentType?: string
+  fields?: ParamDef[]
+  schema?: any
+  example?: any
+  rawText?: string
+}
+
+export interface AuthDef {
+  type: string // none | bearer | basic
+  token?: string
+  username?: string
+  password?: string
+}
+
+export interface RequestDef {
+  headers: ParamDef[]
+  pathParams: ParamDef[]
+  queryParams: ParamDef[]
+  body: RequestBodyDef
+  auth: AuthDef
+}
+
+export interface ResponseDef {
+  status: number
+  description: string
+  headers?: ParamDef[]
+  schema?: any
+  example?: any
+  rawText?: string
+}
+
+export interface EndpointSummary {
+  id: string
+  projectId: string
+  name: string
+  method: string
+  path: string
+  tag?: string
+  summary?: string
+  status: string
+  sortOrder: number
+  version: number
+  createdAt: string
+  updatedAt: string
+  projectKey?: string
+  projectName?: string
+}
+
+export interface EndpointDetail extends EndpointSummary {
+  description?: string
+  request: RequestDef
+  responses: ResponseDef[]
+}
+
+export interface CurlParseResult {
+  ok: boolean
+  error?: string
+  method: string
+  path: string
+  request: RequestDef
+  responses: ResponseDef[]
+  warnings: string[]
+}
+
+export interface RevisionInfo {
+  id: number
+  version: number
+  createdAt: string
+  name?: string
+  method?: string
+  path?: string
+}
+
+export interface HttpSendResult {
+  ok: boolean
+  status: number
+  statusText: string
+  headers: { name: string; value: string }[]
+  body: string
+  durationMs: number
+  sizeBytes: number
+  truncated: boolean
+  error?: string
+}
+
+export interface ImportResult {
+  created: number
+  updated: number
+  deleted: number
+}
