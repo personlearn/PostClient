@@ -47,6 +47,19 @@ public sealed class Database
     }
 
     private const string Schema = """
+        CREATE TABLE IF NOT EXISTS users (
+          id TEXT PRIMARY KEY,
+          username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL CHECK(role IN ('admin', 'user')),
+          enabled INTEGER NOT NULL DEFAULT 1,
+          token_version TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS auth_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS projects (
           id TEXT PRIMARY KEY,
           key TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -55,6 +68,12 @@ public sealed class Database
           base_url TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS user_projects (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          PRIMARY KEY(user_id, project_id)
         );
 
         CREATE TABLE IF NOT EXISTS endpoints (

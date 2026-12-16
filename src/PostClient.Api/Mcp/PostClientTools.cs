@@ -4,6 +4,7 @@ using PostClient.Core;
 using PostClient.Core.Curl;
 using PostClient.Core.Markdown;
 using PostClient.Data;
+using PostClient.Api.Auth;
 
 namespace PostClient.Api.Mcp;
 
@@ -13,17 +14,20 @@ public sealed class PostClientTools
 {
     private readonly ProjectRepository _projects;
     private readonly EndpointRepository _endpoints;
+    private readonly AccessControl _access;
 
-    public PostClientTools(ProjectRepository projects, EndpointRepository endpoints)
+    public PostClientTools(ProjectRepository projects, EndpointRepository endpoints, AccessControl access)
     {
         _projects = projects;
         _endpoints = endpoints;
+        _access = access;
     }
 
     [McpServerTool(Name = "list_projects"), Description("列出 PostClient 中的所有项目（id、key 项目标识、名称、描述、BaseUrl、接口数量）。其他工具需要 projectKey 时先调用本工具。")]
     public string ListProjects()
     {
-        var list = _projects.List().Select(p => new
+        if (_access.Current is null) return Error("登录已失效，请重新登录");
+        var list = _projects.List().Where(p => _access.CanAccess(p.Id)).Select(p => new
         {
             id = p.Id,
             key = p.Key,
@@ -45,8 +49,10 @@ public sealed class PostClientTools
         [Description("页码，从 1 开始")] int page = 1,
         [Description("每页条数，1-200")] int pageSize = 50)
     {
+        if (_access.Current is null) return Error("登录已失效，请重新登录");
         var p = _projects.GetByKey(projectKey);
         if (p is null) return Error($"项目不存在：{projectKey}。可先调用 list_projects 查看可用项目");
+        if (!_access.CanAccess(p.Id)) return Error("无权访问此项目");
 
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 200);
@@ -67,15 +73,18 @@ public sealed class PostClientTools
         [Description("可选：限定某个项目标识")] string? projectKey = null,
         [Description("最多返回条数，1-100")] int limit = 30)
     {
+        var user = _access.Current;
+        if (user is null) return Error("登录已失效，请重新登录");
         if (string.IsNullOrWhiteSpace(keyword)) return Error("keyword 不能为空");
         string? projectId = null;
         if (!string.IsNullOrWhiteSpace(projectKey))
         {
             var p = _projects.GetByKey(projectKey);
             if (p is null) return Error($"项目不存在：{projectKey}");
+            if (!_access.CanAccess(p.Id)) return Error("无权访问此项目");
             projectId = p.Id;
         }
-        var hits = _endpoints.Search(keyword.Trim(), projectId, Math.Clamp(limit, 1, 100));
+        var hits = _endpoints.Search(keyword.Trim(), projectId, Math.Clamp(limit, 1, 100), user.Role == "admin" ? null : user.Id);
         return JsonDefaults.Serialize(new
         {
             total = hits.Count,
@@ -101,6 +110,7 @@ public sealed class PostClientTools
         [Description("请求方法（按路径定位时必填），如 POST")] string? method = null,
         [Description("接口路径（按路径定位时必填），如 /api/v1/users/{id}")] string? path = null)
     {
+        if (_access.Current is null) return Error("登录已失效，请重新登录");
         EndpointDetail? ep = null;
         if (!string.IsNullOrWhiteSpace(id))
         {
@@ -113,6 +123,7 @@ public sealed class PostClientTools
             ep = _endpoints.GetByPath(p.Id, method.Trim().ToUpperInvariant(), EndpointRules.NormalizePath(path));
         }
         if (ep is null) return Error("接口不存在：请检查 id 或 projectKey + method + path");
+        if (!_access.CanAccess(ep.ProjectId)) return Error("无权访问此接口所属项目");
 
         var project = _projects.Get(ep.ProjectId);
         return JsonDefaults.Serialize(new
@@ -131,17 +142,20 @@ public sealed class PostClientTools
         [Description("可选：只导出指定分组")] string? tag = null,
         [Description("是否对敏感请求头脱敏，默认 false")] bool maskSecrets = false)
     {
+        if (_access.Current is null) return Error("登录已失效，请重新登录");
         var opts = new MarkdownOptions { MaskSecrets = maskSecrets };
 
         if (!string.IsNullOrWhiteSpace(endpointId))
         {
             var ep = _endpoints.Get(endpointId);
             if (ep is null) return $"接口不存在：{endpointId}";
+            if (!_access.CanAccess(ep.ProjectId)) return Error("无权访问此接口所属项目");
             return MarkdownExporter.Endpoint(_projects.Get(ep.ProjectId), ep, 1, opts);
         }
         if (string.IsNullOrWhiteSpace(projectKey)) return "请提供 projectKey 或 endpointId";
         var project = _projects.GetByKey(projectKey);
         if (project is null) return $"项目不存在：{projectKey}。可先调用 list_projects 查看可用项目";
+        if (!_access.CanAccess(project.Id)) return Error("无权访问此项目");
 
         var eps = _endpoints.ListDetails(project.Id, tag);
         return MarkdownExporter.Project(project, eps, opts);
@@ -150,6 +164,7 @@ public sealed class PostClientTools
     [McpServerTool(Name = "parse_curl"), Description("把 cURL 命令解析为接口草稿（请求方法、路径、请求头、参数、请求体 Schema 与示例），只解析不保存。可再用 create_endpoint 保存。")]
     public string ParseCurl([Description("完整的 curl 命令文本，如 curl -X POST 'https://example.com/api' -H 'Content-Type: application/json' -d '{\"a\":1}'")] string curl)
     {
+        if (_access.Current is null) return Error("登录已失效，请重新登录");
         return JsonDefaults.Serialize(CurlParser.Parse(curl));
     }
 
@@ -161,8 +176,10 @@ public sealed class PostClientTools
         [Description("可选：接口名称，覆盖解析结果")] string? name = null,
         [Description("可选：分组名，覆盖解析结果")] string? tag = null)
     {
+        if (_access.Current is null) return Error("登录已失效，请重新登录");
         var p = _projects.GetByKey(projectKey);
         if (p is null) return Error($"项目不存在：{projectKey}。可先调用 list_projects 查看可用项目");
+        if (!_access.CanAccess(p.Id)) return Error("无权访问此项目");
 
         EndpointDetail target;
         if (!string.IsNullOrWhiteSpace(curl))
@@ -205,7 +222,11 @@ public sealed class PostClientTools
     public string UpdateEndpoint(
         [Description("完整的接口定义 JSON，必须包含 id 和 version（其余字段：name、method、path、tag、summary、description、status、sortOrder、request、responses）")] EndpointDetail endpoint)
     {
+        if (_access.Current is null) return Error("登录已失效，请重新登录");
         if (string.IsNullOrWhiteSpace(endpoint.Id)) return Error("缺少 id");
+        var existing = _endpoints.Get(endpoint.Id);
+        if (existing is null) return Error("接口不存在");
+        if (!_access.CanAccess(existing.ProjectId)) return Error("无权访问此接口所属项目");
         if (endpoint.Version <= 0) return Error("缺少 version：请先调用 get_endpoint 获取最新版本号");
 
         if (EndpointRules.NormalizeAndValidate(endpoint) is { } err) return Error(err);
@@ -229,8 +250,10 @@ public sealed class PostClientTools
         [Description("接口 id")] string id,
         [Description("确认删除，必须为 true")] bool confirm = false)
     {
+        if (_access.Current is null) return Error("登录已失效，请重新登录");
         var ep = _endpoints.Get(id);
         if (ep is null) return Error($"接口不存在：{id}");
+        if (!_access.CanAccess(ep.ProjectId)) return Error("无权访问此接口所属项目");
         if (!confirm)
             return Error($"未执行删除：目标为 {ep.Method} {ep.Path}（{ep.Name}）。确认删除请传入 confirm=true 再次调用");
 

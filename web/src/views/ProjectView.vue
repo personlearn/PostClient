@@ -31,6 +31,7 @@ import type { EndpointSummary, ImportResult, Project } from '../types'
 import CurlImportDialog from '../components/CurlImportDialog.vue'
 import ProjectFormDialog from '../components/ProjectFormDialog.vue'
 import MarkdownView from '../components/MarkdownView.vue'
+import { isAdmin } from '../session'
 
 const route = useRoute()
 const router = useRouter()
@@ -268,7 +269,7 @@ async function doImport() {
         <p class="page-desc" v-if="project.description">{{ project.description }}</p>
       </div>
       <div class="project-head-actions">
-        <el-button @click="projectDialog = true"><el-icon><Edit /></el-icon>编辑项目</el-button>
+        <el-button v-if="isAdmin" @click="projectDialog = true"><el-icon><Edit /></el-icon>编辑项目</el-button>
         <el-button @click="curlDialog = true"><el-icon><Upload /></el-icon>从 cURL 导入</el-button>
         <el-button type="primary" @click="newEndpoint"><el-icon><Plus /></el-icon>新建接口</el-button>
       </div>
@@ -362,7 +363,7 @@ async function doImport() {
     <CurlImportDialog v-model="curlDialog" :project-id="project.id" :tag-suggestions="tags" @saved="onCurlSaved" />
 
     <!-- 编辑项目 -->
-    <ProjectFormDialog v-model="projectDialog" :project="project" @saved="onProjectSaved" />
+    <ProjectFormDialog v-if="isAdmin" v-model="projectDialog" :project="project" @saved="onProjectSaved" />
 
     <!-- JSONL 导入 -->
     <el-dialog v-model="importDialog" title="导入 JSONL" width="720px" :close-on-click-modal="false">

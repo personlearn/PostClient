@@ -10,7 +10,7 @@
 
 ## 快速开始
 
-前置：.NET SDK 11、Node.js 20+。
+前置：.NET SDK 11、Node.js 22.12+。
 
 ### 1. 构建前端（首次或前端改动后）
 
@@ -30,6 +30,10 @@ dotnet run --project src/PostClient.Api
 ```
 
 打开 <http://localhost:5080>。首次启动会在程序目录下的 `data/postclient.db` 自动建库。
+
+首次访问会显示欢迎页，请按页面提示完成管理员登录。管理员首次成功登录后，欢迎页永久关闭；登录后可在右上角修改密码。
+
+管理员通过“账户管理”创建账户、重置密码、启用或停用账户，并为普通用户勾选可访问项目。管理员可访问及管理全部项目；普通用户只可访问勾选项目，并管理其中的接口和文档，不能创建、编辑或删除项目，也不能管理账户。项目授权同时作用于 REST API 和 MCP，包括详情、历史版本、导入导出及搜索。
 
 ### 前端开发模式（可选）
 
@@ -61,9 +65,19 @@ npm run dev        # http://localhost:5173，/api 与 /mcp 代理到 5080
 | `Urls` | `ASPNETCORE_URLS` | `http://localhost:5080` | 监听地址；内网共享可改为 `http://0.0.0.0:5080` |
 | `Data:DbPath` | `POSTCLIENT_DB` | 程序目录 `data/postclient.db` | SQLite 文件绝对路径 |
 | — | `POSTCLIENT_DATA_DIR` | — | 数据目录（未设 `DbPath`/`POSTCLIENT_DB` 时生效） |
-| `Auth:ApiKey` | `POSTCLIENT_APIKEY` | 空（不鉴权） | 设置后 `/api` 与 `/mcp` 需要 `X-Api-Key: <key>` 或 `Authorization: Bearer <key>` |
+| `Auth:JwtSigningKey` | `Auth__JwtSigningKey` | 空（自动生成） | 非空时至少 32 字节；未配置时随机生成并持久化到本地数据库，重启后沿用 |
+| `Auth:TokenLifetimeHours` | `Auth__TokenLifetimeHours` | `8` | JWT 有效小时数，范围 1–168 |
 
-> 前端若开启了 API Key：点右上角 **API Key** 按钮填入，浏览器会保存在 localStorage 并随请求附带。
+除登录和首次欢迎信息接口外，`/api` 和 `/mcp` 均要求 `Authorization: Bearer <JWT>`；原有共享 API Key 不再提供访问权限。前端登录后自动携带 JWT，令牌保存在当前标签页的 sessionStorage。退出登录、修改密码、管理员修改账户权限或停用/删除账户后，旧令牌立即失效（账户更新会撤销该账户的全部会话）。密码仅以哈希保存，API 不返回密码哈希和令牌版本。欢迎信息仅在首次初始化且管理员尚未成功登录时提供，响应禁止缓存，关闭状态随数据库持久保存；升级已有账户的数据库不会重新开启欢迎页。
+
+JWT 配置示例（签名密钥建议通过环境变量设置，真实值不要提交 Git）：
+
+```json
+"Auth": {
+  "JwtSigningKey": "",
+  "TokenLifetimeHours": 8
+}
+```
 
 ---
 
@@ -102,6 +116,7 @@ npm run dev        # http://localhost:5173，/api 与 /mcp 代理到 5080
 ### 方式一：HTTP（流式）
 
 - 服务已在运行时直接连：`http://localhost:5080/mcp`
+- IIS 端口为 60010 时使用 `http://localhost:60010/mcp`。先登录网页，点击右上角“复制 MCP 令牌”，配置下方 Authorization；令牌过期后需重新登录获取。
 - 通用 MCP 客户端配置示例：
 
 ```json
@@ -110,7 +125,7 @@ npm run dev        # http://localhost:5173，/api 与 /mcp 代理到 5080
     "postclient": {
       "type": "http",
       "url": "http://localhost:5080/mcp",
-      "headers": { "X-Api-Key": "（若开启鉴权则填写）" }
+      "headers": { "Authorization": "Bearer <登录获得的 JWT>" }
     }
   }
 }
@@ -126,13 +141,16 @@ npm run dev        # http://localhost:5173，/api 与 /mcp 代理到 5080
     "postclient": {
       "command": "dotnet",
       "args": ["C:\\path\\to\\PostClient\\src\\PostClient.Api\\bin\\Debug\\net11.0\\PostClient.Api.dll", "--mcp-stdio"],
-      "env": { "POSTCLIENT_DB": "C:\\path\\to\\postclient.db" }
+      "env": {
+        "POSTCLIENT_DB": "C:\\path\\to\\postclient.db",
+        "POSTCLIENT_MCP_TOKEN": "<登录获得的 JWT>"
+      }
     }
   }
 }
 ```
 
-stdio 模式日志写到 stderr（Warning 及以上），stdout 只用于 MCP 协议帧。建议先用 `dotnet publish src/PostClient.Api -c Release -o publish` 再指向 `publish\PostClient.Api.dll`。
+stdio 模式需要连接与登录服务相同的数据库（以及相同的 `Auth__JwtSigningKey`，如果显式配置过），会校验 `POSTCLIENT_MCP_TOKEN` 并遵守账户项目权限；未提供有效 JWT 时拒绝启动。日志写到 stderr（Warning 及以上），stdout 只用于 MCP 协议帧。建议先用 `dotnet publish src/PostClient.Api -c Release -o publish` 再指向 `publish\PostClient.Api.dll`。
 
 `create_endpoint` 的 `curl` 用法示例：传入一段 `curl 'https://api.example.com/api/v1/items' -H 'Content-Type: application/json' -d '{"sku":"A1","qty":2}'`，即可解析并保存为接口（方法、路径、字段表、示例一并生成）。
 
@@ -142,6 +160,13 @@ stdio 模式日志写到 stderr（Warning 及以上），stdout 只用于 MCP �
 
 | 方法与路径 | 说明 |
 | --- | --- |
+| `GET /api/auth/setup` | 首次使用状态（匿名访问，管理员首次登录后关闭欢迎信息） |
+| `POST /api/auth/login` | `{ username, password }` 登录，返回 `{ token, expiresAt, user }` |
+| `GET /api/auth/me` | 当前账户及项目授权 |
+| `POST /api/auth/logout` | 撤销当前账户全部登录令牌 |
+| `POST /api/auth/password` | `{ currentPassword, newPassword }` 修改自己的密码并撤销旧令牌 |
+| `GET/POST /api/users` | 管理员列出/创建账户 |
+| `PUT/DELETE /api/users/{id}` | 管理员编辑/删除账户；编辑字段为 `username, password, role, enabled, projectIds`，密码留空保留原密码 |
 | `GET /api/projects` | 项目列表（含接口数量） |
 | `POST /api/projects` · `GET/PUT/DELETE /api/projects/{id}` | 项目增删改查（重名 409） |
 | `GET /api/projects/{id}/endpoints` | 接口列表，支持 `keyword`、`tag`、`method`、`page`、`pageSize` |
@@ -157,7 +182,7 @@ stdio 模式日志写到 stderr（Warning 及以上），stdout 只用于 MCP �
 | `POST /api/http/send` | 代理发包 `{ method, url, headers, body, timeoutMs }` |
 | `/mcp` | MCP HTTP 端点 |
 
-错误统一返回 `{ "error": "..." }`，HTTP 状态码语义使用 400/404/409/413/500。
+业务错误返回 `{ "error": "..." }`；未登录/令牌失效返回 401，无权限返回 403，登录尝试过于频繁返回 429。其他状态码包括 400/404/409/413/500。
 
 ---
 
@@ -169,12 +194,13 @@ PostClient/
 │  ├─ PostClient.Core/     模型、ULID、校验规则、Schema 推断/扁平化、cURL 分词与解析、cURL 生成、Markdown 导出
 │  ├─ PostClient.Data/     SQLite 初始化与仓储（ProjectRepository、EndpointRepository）
 │  └─ PostClient.Api/      Minimal API、导出/导入/代理发包、MCP 工具与 stdio 宿主、wwwroot（前端构建产物）
-├─ tests/PostClient.Core.Tests/   xUnit 单元测试
+├─ tests/PostClient.Core.Tests/   xUnit 核心单元测试
+├─ tests/PostClient.Api.Tests/    登录、JWT、账户、项目权限和 HTTP MCP 集成测试
 ├─ web/                    Vue 3 + Vite 前端
 └─ PostClient.slnx
 ```
 
-数据存储为单文件 SQLite（`projects` / `endpoints` / `endpoint_revisions`），备份直接复制 `.db` 文件即可（停服复制或用 SQLite 在线备份）。
+数据存储为单文件 SQLite（项目、接口、历史版本、账户、项目授权及自动生成的 JWT 签名密钥），备份直接复制 `.db` 文件即可（停服复制或用 SQLite 在线备份）。升级时保留现有数据库，启动时会自动补建账户及授权表。数据库、附属文件、备份及发布产物已加入 `.gitignore`。
 
 ---
 
@@ -182,5 +208,6 @@ PostClient/
 
 ```powershell
 dotnet test tests/PostClient.Core.Tests          # 解析 / Schema / Markdown 单元测试
+dotnet test tests/PostClient.Api.Tests           # 独立临时数据库验证登录、JWT、账户和项目权限及 MCP 隔离
 cd web; npx vue-tsc@3 --noEmit; npm run build    # 前端类型检查与构建
 ```

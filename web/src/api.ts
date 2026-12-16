@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { clearSession, getToken } from './session'
 import type {
   CurlParseResult,
   EndpointDetail,
@@ -12,9 +13,17 @@ import type {
 export const http = axios.create({ baseURL: '/api', timeout: 120000 })
 
 http.interceptors.request.use((config) => {
-  const key = localStorage.getItem('postclient_api_key')
-  if (key) config.headers['X-Api-Key'] = key
+  const token = getToken()
+  if (token) config.headers.Authorization = `Bearer ${token}`
   return config
+})
+
+http.interceptors.response.use(response => response, error => {
+  if (axios.isAxiosError(error) && error.response?.status === 401 && error.config?.url !== '/auth/login') {
+    clearSession()
+    window.dispatchEvent(new Event('postclient-session-expired'))
+  }
+  return Promise.reject(error)
 })
 
 export function errMsg(e: unknown): string {

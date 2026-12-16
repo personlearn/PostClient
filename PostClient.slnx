@@ -5,6 +5,7 @@
     <Project Path="src/PostClient.Data/PostClient.Data.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/PostClient.Api.Tests/PostClient.Api.Tests.csproj" />
     <Project Path="tests/PostClient.Core.Tests/PostClient.Core.Tests.csproj" />
   </Folder>
 </Solution>

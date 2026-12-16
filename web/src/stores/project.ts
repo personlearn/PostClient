@@ -7,18 +7,27 @@ export const useProjectStore = defineStore('projects', () => {
   const projects = ref<Project[]>([])
   const loading = ref(false)
   const loaded = ref(false)
+  let generation = 0
+
+  function reset() {
+    generation++
+    projects.value = []
+    loading.value = false
+    loaded.value = false
+  }
 
   async function load(force = false) {
     if (loading.value) return
     if (loaded.value && !force) return
     loading.value = true
+    const requestGeneration = generation
     try {
-      projects.value = await listProjects()
-      loaded.value = true
+      const result = await listProjects()
+      if (generation === requestGeneration) { projects.value = result; loaded.value = true }
     } finally {
-      loading.value = false
+      if (generation === requestGeneration) loading.value = false
     }
   }
 
-  return { projects, loading, loaded, load }
+  return { projects, loading, loaded, load, reset }
 })

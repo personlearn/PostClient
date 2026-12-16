@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using PostClient.Core;
 using PostClient.Data;
+using PostClient.Api.Auth;
 
 namespace PostClient.Api.Endpoints;
 
@@ -10,7 +11,7 @@ public static class ProjectsEndpoints
     {
         var g = app.MapGroup("/api/projects");
 
-        g.MapGet("", (ProjectRepository repo) => Results.Ok(repo.List()));
+        g.MapGet("", (ProjectRepository repo, AccessControl access) => Results.Ok(repo.List().Where(p => access.CanAccess(p.Id))));
 
         g.MapGet("/{id}", (string id, ProjectRepository repo) =>
             repo.Get(id) is { } p ? Results.Ok(p) : ApiResults.Error("项目不存在", 404));

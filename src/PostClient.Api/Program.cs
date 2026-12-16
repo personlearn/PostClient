@@ -2,8 +2,11 @@ using System.Net;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using ModelContextProtocol.Server;
 using PostClient.Api;
+using PostClient.Api.Auth;
 using PostClient.Api.Endpoints;
 using PostClient.Api.Mcp;
 using PostClient.Core;
@@ -39,6 +42,18 @@ db.Initialize();
 builder.Services.AddSingleton(db);
 builder.Services.AddSingleton<ProjectRepository>();
 builder.Services.AddSingleton<EndpointRepository>();
+builder.Services.AddPostClientAuth(builder.Configuration, db);
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.OnRejected = async (ctx, ct) =>
+    {
+        ctx.HttpContext.Response.StatusCode = 429;
+        await ctx.HttpContext.Response.WriteAsJsonAsync(new { error = "登录尝试过于频繁，请稍后重试" }, ct);
+    };
+});
 
 builder.Services.AddMcpServer()
     .WithHttpTransport()
@@ -57,38 +72,16 @@ builder.Services.AddHttpClient("proxy")
 var app = builder.Build();
 app.Logger.LogInformation("PostClient 数据库：{DbPath}", db.DbPath);
 
-// 可选 API Key 鉴权：配置了 Auth:ApiKey（或环境变量 POSTCLIENT_APIKEY）后，/api 与 /mcp 需要携带 X-Api-Key 或 Authorization: Bearer
-var apiKey = builder.Configuration["Auth:ApiKey"];
-if (string.IsNullOrWhiteSpace(apiKey)) apiKey = Environment.GetEnvironmentVariable("POSTCLIENT_APIKEY");
-if (!string.IsNullOrWhiteSpace(apiKey))
-{
-    app.Use(async (ctx, next) =>
-    {
-        var path = ctx.Request.Path;
-        if (path.StartsWithSegments("/api") || path.StartsWithSegments("/mcp"))
-        {
-            var provided = ctx.Request.Headers["X-Api-Key"].FirstOrDefault();
-            if (string.IsNullOrEmpty(provided))
-            {
-                var auth = ctx.Request.Headers.Authorization.FirstOrDefault();
-                if (!string.IsNullOrEmpty(auth) && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                    provided = auth["Bearer ".Length..].Trim();
-            }
-            if (!string.Equals(provided, apiKey, StringComparison.Ordinal))
-            {
-                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                ctx.Response.ContentType = "application/json; charset=utf-8";
-                await ctx.Response.WriteAsync("{\"error\":\"未授权：请提供有效的 API Key（X-Api-Key 或 Authorization: Bearer）\"}");
-                return;
-            }
-        }
-        await next();
-    });
-}
+app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseMiddleware<AccessMiddleware>();
+app.UseRateLimiter();
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
+app.MapAuthApi();
 app.MapProjectsApi();
 app.MapEndpointsApi();
 app.MapCurlApi();
@@ -117,3 +110,5 @@ app.MapFallback(async ctx =>
 
 app.Run();
 return 0;
+
+public partial class Program { }

@@ -8,6 +8,7 @@ import { deleteProject, errMsg } from '../api'
 import { formatTime } from '../markdown'
 import type { Project } from '../types'
 import ProjectFormDialog from '../components/ProjectFormDialog.vue'
+import { isAdmin } from '../session'
 
 const router = useRouter()
 const store = useProjectStore()
@@ -55,7 +56,7 @@ async function remove(p: Project) {
         <h1 class="page-title">项目</h1>
         <p class="page-desc">每个项目是一组接口文档；支持粘贴 cURL 生成接口、导出 Markdown 文档，并通过 MCP 工具交给 AI 使用。</p>
       </div>
-      <el-button type="primary" @click="openCreate">
+      <el-button v-if="isAdmin" type="primary" @click="openCreate">
         <el-icon><Plus /></el-icon>新建项目
       </el-button>
     </div>
@@ -64,9 +65,9 @@ async function remove(p: Project) {
 
     <div v-else-if="!store.projects.length" class="empty-hero">
       <el-icon :size="46" class="empty-icon"><FolderOpened /></el-icon>
-      <div class="empty-title">还没有项目</div>
-      <div class="empty-desc">创建第一个项目，然后粘贴一段 cURL 就能生成接口文档。</div>
-      <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon>新建项目</el-button>
+      <div class="empty-title">{{ isAdmin ? '还没有项目' : '暂无可访问的项目' }}</div>
+      <div class="empty-desc">{{ isAdmin ? '创建第一个项目，然后粘贴一段 cURL 就能生成接口文档。' : '请联系管理员为你的账户分配项目。' }}</div>
+      <el-button v-if="isAdmin" type="primary" @click="openCreate"><el-icon><Plus /></el-icon>新建项目</el-button>
     </div>
 
     <div v-else class="project-grid">
@@ -80,10 +81,10 @@ async function remove(p: Project) {
         <div class="pc-foot">
           <span class="pc-meta">{{ p.endpointCount ?? 0 }} 个接口 · 更新于 {{ formatTime(p.updatedAt) }}</span>
           <span class="pc-actions" @click.stop>
-            <el-button text size="small" title="编辑项目" @click="openEdit(p)">
+            <el-button v-if="isAdmin" text size="small" title="编辑项目" @click="openEdit(p)">
               <el-icon><Edit /></el-icon>
             </el-button>
-            <el-button text size="small" type="danger" title="删除项目" @click="remove(p)">
+            <el-button v-if="isAdmin" text size="small" type="danger" title="删除项目" @click="remove(p)">
               <el-icon><Delete /></el-icon>
             </el-button>
             <el-button size="small" type="primary" plain @click="router.push(`/projects/${p.id}`)">
@@ -94,6 +95,6 @@ async function remove(p: Project) {
       </div>
     </div>
 
-    <ProjectFormDialog v-model="dialogVisible" :project="editing" @saved="onSaved" />
+    <ProjectFormDialog v-if="isAdmin" v-model="dialogVisible" :project="editing" @saved="onSaved" />
   </div>
 </template>

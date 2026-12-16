@@ -136,7 +136,7 @@ public sealed class EndpointRepository
         return r.Read() ? ReadDetail(r) : null;
     }
 
-    public List<EndpointSummary> Search(string keyword, string? projectId = null, int limit = 30)
+    public List<EndpointSummary> Search(string keyword, string? projectId = null, int limit = 30, string? userId = null)
     {
         using var conn = _db.Open();
         using var cmd = conn.CreateCommand();
@@ -147,12 +147,14 @@ public sealed class EndpointRepository
             WHERE (e.name LIKE @kw ESCAPE '\' OR e.path LIKE @kw ESCAPE '\' OR IFNULL(e.summary,'') LIKE @kw ESCAPE '\'
                    OR IFNULL(e.description,'') LIKE @kw ESCAPE '\' OR IFNULL(e.tag,'') LIKE @kw ESCAPE '\')
               {(projectId is null ? "" : "AND e.project_id = @project_id")}
+              {(userId is null ? "" : "AND EXISTS (SELECT 1 FROM user_projects up WHERE up.project_id=e.project_id AND up.user_id=@user_id)")}
             ORDER BY e.updated_at DESC
             LIMIT @limit
             """;
         cmd.Parameters.AddWithValue("@kw", LikePattern(keyword));
         cmd.Parameters.AddWithValue("@limit", Math.Clamp(limit, 1, 500));
         if (projectId is not null) cmd.Parameters.AddWithValue("@project_id", projectId);
+        if (userId is not null) cmd.Parameters.AddWithValue("@user_id", userId);
         using var r = cmd.ExecuteReader();
         var list = new List<EndpointSummary>();
         while (r.Read())

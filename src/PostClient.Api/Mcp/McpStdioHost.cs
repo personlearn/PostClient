@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Console;
 using ModelContextProtocol.Server;
 using PostClient.Core;
 using PostClient.Data;
+using PostClient.Api.Auth;
 
 namespace PostClient.Api.Mcp;
 
@@ -13,7 +14,11 @@ public static class McpStdioHost
 {
     public static async Task<int> RunAsync(string[] args)
     {
-        var builder = Host.CreateApplicationBuilder(args);
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            Args = args.Where(arg => arg != "--mcp-stdio").ToArray(),
+            ContentRootPath = AppContext.BaseDirectory,
+        });
 
         // 重要：stdio 模式下 stdout 只能输出 MCP 协议消息，日志必须走 stderr
         builder.Logging.ClearProviders();
@@ -27,6 +32,15 @@ public static class McpStdioHost
         builder.Services.AddSingleton(db);
         builder.Services.AddSingleton<ProjectRepository>();
         builder.Services.AddSingleton<EndpointRepository>();
+        builder.Services.AddPostClientAuth(builder.Configuration, db, stdio: true);
+        var stdioToken = Environment.GetEnvironmentVariable("POSTCLIENT_MCP_TOKEN");
+        var users = new UserRepository(db);
+        var tokens = new JwtTokens(builder.Configuration, users);
+        if (AccessControl.Resolve(tokens.Validate(stdioToken), users) is null)
+        {
+            Console.Error.WriteLine("MCP stdio 需要有效的 POSTCLIENT_MCP_TOKEN：请先通过 /api/auth/login 获取 JWT。");
+            return 1;
+        }
         builder.Services.AddMcpServer()
             .WithStdioServerTransport()
             .WithTools<PostClientTools>();
