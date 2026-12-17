@@ -130,7 +130,9 @@ dotnet ef database update --project ../PostClient.Data --startup-project . -- --
 
 ### 在线调试
 
-接口编辑页「在线调试」标签页：按接口定义自动带出 Path / Query / Header / 请求体 / 认证，手动改 Base URL 后点击「发送请求」。后端代理发送，限制 `http`/`https`、默认超时 30s（1–120s 可调）、响应体超过 2MB 截断并标记。不支持页面内发送 multipart 文件表单（可复制 cURL 在终端执行）。
+接口编辑页「在线调试」标签页：按接口定义自动带出 Path / Query / Header / 请求体 / 认证，修改 Base URL 后即可发送。默认突出「浏览器发送」，直接使用使用者本机的网络、VPN 和 DNS；可切换「服务器发送」，使用后端服务器的网络环境代发。两种方式均限制 `http`/`https`、默认超时 30s、响应体超过 2MB 截断并标记。不支持页面内发送 multipart 文件表单（可复制 cURL 在终端执行）。
+
+浏览器发送要求目标接口允许本站跨域（CORS）访问；HTTPS 页面访问 HTTP 接口、证书错误或浏览器本地网络访问策略也可能拦截请求。默认不携带 Cookie，可勾选「携带目标站点 Cookie」，但仍受浏览器 Cookie 策略限制，目标接口也须明确允许本站来源和携带凭据。Cookie、Host、Origin 等受限请求头无法手动填写发送；响应头仅显示浏览器允许读取的部分。调试使用接口配置的认证信息，不会自动携带 PostClient 的登录令牌；浏览器发送失败时不会自动改由服务器重发。
 
 ---
 

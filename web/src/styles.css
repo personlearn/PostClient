@@ -1020,6 +1020,10 @@ pre {
   gap: 6px;
 }
 
+.send-mode {
+  margin-bottom: 16px;
+}
+
 .tryit-kv-row {
   display: flex;
   align-items: center;

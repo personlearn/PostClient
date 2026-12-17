@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Plus, Promotion, RefreshLeft, CopyDocument } from '@element-plus/icons-vue'
 import { errMsg, sendHttpRequest } from '../api'
+import { sendBrowserHttpRequest } from '../browserHttp'
 import { copyText, formatBytes } from '../markdown'
 import type { EndpointDetail, HttpSendResult, Project } from '../types'
 
@@ -21,7 +22,10 @@ const headerRows = ref<KVRow[]>([])
 const bodyText = ref('')
 const bodyFormRows = ref<KVRow[]>([])
 const sending = ref(false)
+const sendMode = ref<'browser' | 'server'>('browser')
+const includeCookies = ref(false)
 const result = ref<HttpSendResult | null>(null)
+const resultMode = ref<'browser' | 'server'>('browser')
 const resultTab = ref<'body' | 'headers'>('body')
 
 function init() {
@@ -120,8 +124,12 @@ async function send() {
   }
   sending.value = true
   result.value = null
+  resultMode.value = sendMode.value
   try {
-    result.value = await sendHttpRequest({ method: method.value, url, headers: buildHeaders(), body, timeoutMs: 30000 })
+    const payload = { method: method.value, url, headers: buildHeaders(), body, timeoutMs: 30000 }
+    result.value = sendMode.value === 'browser'
+      ? await sendBrowserHttpRequest(payload, includeCookies.value)
+      : await sendHttpRequest(payload)
     resultTab.value = 'body'
   } catch (e) {
     ElMessage.error(errMsg(e))
@@ -165,6 +173,23 @@ async function copyBody() {
   <div class="tryit">
     <div class="form-card">
       <h3 class="section-title">请求配置</h3>
+
+      <div class="send-mode">
+        <el-radio-group v-model="sendMode" :disabled="sending" aria-label="发送方式">
+          <el-radio-button value="browser">浏览器发送（本机 / VPN）</el-radio-button>
+          <el-radio-button value="server">服务器发送</el-radio-button>
+        </el-radio-group>
+        <div class="field-hint" v-if="sendMode === 'browser'">
+          直接使用本机网络和 VPN 访问接口，目标接口需要允许本站跨域访问。
+        </div>
+        <div class="field-hint" v-else>由服务器代发请求，使用服务器的网络环境。</div>
+        <template v-if="sendMode === 'browser'">
+          <el-checkbox v-model="includeCookies" :disabled="sending">携带目标站点 Cookie</el-checkbox>
+          <div class="field-hint" v-if="includeCookies">
+            由浏览器管理 Cookie，仍受 SameSite 和第三方 Cookie 策略限制；目标接口须允许携带凭据并明确允许本站来源。
+          </div>
+        </template>
+      </div>
 
       <div class="inline-fields">
         <div class="inline-field">
@@ -260,13 +285,14 @@ async function copyBody() {
       <div class="send-bar">
         <code class="send-url mono">{{ finalUrl || '请填写 Base URL' }}</code>
         <el-button type="primary" :loading="sending" @click="send">
-          <el-icon><Promotion /></el-icon>发送请求
+          <el-icon><Promotion /></el-icon>{{ sendMode === 'browser' ? '浏览器发送' : '服务器发送' }}
         </el-button>
       </div>
     </div>
 
     <div class="form-card" v-if="result">
       <div class="result-head">
+        <el-tag :type="resultMode === 'browser' ? 'primary' : 'info'" size="small">{{ resultMode === 'browser' ? '浏览器发送' : '服务器发送' }}</el-tag>
         <template v-if="result.ok">
           <span :class="['status-badge', statusClass]">{{ result.status }} {{ result.statusText }}</span>
           <span class="result-meta">耗时 {{ result.durationMs }} ms</span>
@@ -288,6 +314,7 @@ async function copyBody() {
             <pre class="resp-body mono">{{ prettyBody || '（空响应体）' }}</pre>
           </el-tab-pane>
           <el-tab-pane :label="`响应头（${result.headers.length}）`" name="headers">
+            <div class="field-hint" v-if="resultMode === 'browser'">仅显示浏览器允许读取的响应头；其他响应头需由目标接口通过 Access-Control-Expose-Headers 开放。</div>
             <table class="edit-table">
               <tbody>
                 <tr v-for="(h, i) in result.headers" :key="i">
