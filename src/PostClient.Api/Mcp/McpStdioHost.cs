@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Console;
+using Microsoft.EntityFrameworkCore;
 using ModelContextProtocol.Server;
 using PostClient.Core;
 using PostClient.Data;
@@ -30,6 +31,7 @@ public static class McpStdioHost
         db.Initialize();
 
         builder.Services.AddSingleton(db);
+        builder.Services.AddSingleton<IDbContextFactory<PostClientDbContext>>(db);
         builder.Services.AddSingleton<ProjectRepository>();
         builder.Services.AddSingleton<EndpointRepository>();
         builder.Services.AddPostClientAuth(builder.Configuration, db, stdio: true);

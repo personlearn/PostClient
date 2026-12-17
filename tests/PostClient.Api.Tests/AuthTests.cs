@@ -29,9 +29,14 @@ public sealed class AuthApp : WebApplicationFactory<Program>
 
 public sealed class AuthTests
 {
-    private static async Task<(HttpClient Client, JsonElement User, string Token)> Login(AuthApp app, string name = "superadmin", string password = "superadmin@")
+    private static async Task<(HttpClient Client, JsonElement User, string Token)> Login(AuthApp app, string name = "superadmin", string? password = null)
     {
         var client = app.CreateClient();
+        if (password is null)
+        {
+            var setup = await client.GetFromJsonAsync<JsonElement>("/api/auth/setup");
+            password = setup.GetProperty("welcome").GetProperty("password").GetString()!;
+        }
         var response = await client.PostAsJsonAsync("/api/auth/login", new { username = name, password });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -58,13 +63,19 @@ public sealed class AuthTests
     }
 
     [Theory]
-    [InlineData(null, "superadmin@")]
-    [InlineData("", "superadmin@")]
-    [InlineData("   ", "superadmin@")]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
     [InlineData("configured-password", "configured-password")]
-    public async Task Bootstrap_UsesConfiguredOrDefaultPassword_AndHashesIt(string? configured, string expected)
+    public async Task Bootstrap_UsesConfiguredOrRandomPassword_AndHashesIt(string? configured, string? expected)
     {
         using var app = new AuthApp { InitialPassword = configured };
+        using var anonymous = app.CreateClient();
+        var setup = await anonymous.GetFromJsonAsync<JsonElement>("/api/auth/setup");
+        var actual = setup.GetProperty("welcome").GetProperty("password").GetString()!;
+        if (expected is null) Assert.Matches("^[A-Za-z0-9_-]{32}$", actual);
+        else Assert.Equal(expected, actual);
+        expected = actual;
         var (client, user, _) = await Login(app, password: expected);
         Assert.Equal("admin", user.GetProperty("role").GetString());
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/users")).StatusCode);

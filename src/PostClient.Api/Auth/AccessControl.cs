@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using PostClient.Core;
 using PostClient.Data;
@@ -41,7 +42,14 @@ public static class AuthRegistration
     {
         var users = new UserRepository(db);
         var hasher = new PasswordHasher<UserAccount>();
-        var setup = new InitialSetup(users, hasher, config);
+        var protection = DataProtectionProvider.Create(
+            new DirectoryInfo(Path.Combine(Path.GetDirectoryName(db.DbPath)!, "postclient-keyring")),
+            options =>
+            {
+                options.SetApplicationName("PostClient.InitialSetup");
+                if (OperatingSystem.IsWindows()) options.ProtectKeysWithDpapi(protectToLocalMachine: true);
+            });
+        var setup = new InitialSetup(users, hasher, config, protection);
         setup.Initialize();
         var tokens = new JwtTokens(config, users);
         services.AddSingleton(users);

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PostClient.Core;
 using PostClient.Data;
@@ -19,25 +20,26 @@ public sealed class InitialSetupTests
     }
 
     [Theory]
-    [InlineData(null, "superadmin@")]
-    [InlineData("", "superadmin@")]
-    [InlineData("   ", "superadmin@")]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
     [InlineData("configured-<&>-password", "configured-<&>-password")]
-    public async Task WelcomeShowsActualInitialCredentials_AndClosesOnlyOnSuccessfulAdminLogin(string? configured, string expected)
+    public async Task WelcomeShowsActualInitialCredentials_AndClosesOnlyOnSuccessfulAdminLogin(string? configured, string? expected)
     {
         using var app = new AuthApp { InitialPassword = configured };
         using var client = app.CreateClient();
         var welcome = await Setup(client);
         Assert.Equal("superadmin", welcome.GetProperty("username").GetString());
-        Assert.Equal(expected, welcome.GetProperty("password").GetString());
+        var actual = welcome.GetProperty("password").GetString()!;
+        if (expected is null) Assert.Matches("^[A-Za-z0-9_-]{32}$", actual);
+        else Assert.Equal(expected, actual);
+        expected = actual;
+        Assert.Equal(expected, (await Setup(client)).GetProperty("password").GetString());
 
         // No plaintext bootstrap credentials are persisted in the settings table.
-        using (var conn = app.Services.GetRequiredService<Database>().Open())
-        using (var cmd = conn.CreateCommand())
+        using (var db = app.Services.GetRequiredService<Database>().CreateDbContext())
         {
-            cmd.CommandText = "SELECT value FROM auth_settings";
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read()) Assert.NotEqual(expected, reader.GetString(0));
+            Assert.DoesNotContain(expected, db.AuthSettings.Select(s => s.Value).ToList());
         }
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/auth/login", new { username = "superadmin", password = "incorrect" })).StatusCode);
@@ -49,37 +51,43 @@ public sealed class InitialSetupTests
 
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/auth/login", new { username = "SUPERADMIN", password = expected })).StatusCode);
         Assert.Equal(JsonValueKind.Null, (await Setup(client)).ValueKind);
+        using (var db = app.Services.GetRequiredService<Database>().CreateDbContext())
+        {
+            Assert.False(db.AuthSettings.Any(s => s.Key.StartsWith("initial_admin_")));
+        }
         using var anotherVisitor = app.CreateClient();
         Assert.Equal(JsonValueKind.Null, (await Setup(anotherVisitor)).ValueKind);
     }
 
-    [Fact]
-    public async Task PendingWelcomeSurvivesRestart_AndCompletionIsSharedAcrossProcessesAndRestarts()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("initial-password")]
+    public async Task PendingWelcomeSurvivesRestart_AndCompletionIsSharedAcrossProcessesAndRestarts(string? configured)
     {
-        using var first = new AuthApp { InitialPassword = "initial-password" };
+        using var first = new AuthApp { InitialPassword = configured };
         using var firstClient = first.CreateClient();
-        Assert.Equal("initial-password", (await Setup(firstClient)).GetProperty("password").GetString());
-        using (var second = new AuthApp { ExistingDb = first.DbFile, InitialPassword = "initial-password" })
+        var password = (await Setup(firstClient)).GetProperty("password").GetString();
+        using (var second = new AuthApp { ExistingDb = first.DbFile, InitialPassword = configured })
         using (var secondClient = second.CreateClient())
         {
-            Assert.Equal(JsonValueKind.Object, (await Setup(secondClient)).ValueKind);
-            Assert.Equal(HttpStatusCode.OK, (await secondClient.PostAsJsonAsync("/api/auth/login", new { username = "superadmin", password = "initial-password" })).StatusCode);
+            Assert.Equal(password, (await Setup(secondClient)).GetProperty("password").GetString());
+            Assert.Equal(HttpStatusCode.OK, (await secondClient.PostAsJsonAsync("/api/auth/login", new { username = "superadmin", password })).StatusCode);
             Assert.Equal(JsonValueKind.Null, (await Setup(firstClient)).ValueKind);
         }
-        using var restarted = new AuthApp { ExistingDb = first.DbFile, InitialPassword = "initial-password" };
+        using var restarted = new AuthApp { ExistingDb = first.DbFile, InitialPassword = configured };
         using var restartedClient = restarted.CreateClient();
         Assert.Equal(JsonValueKind.Null, (await Setup(restartedClient)).ValueKind);
     }
 
     [Fact]
-    public async Task ChangedConfigurationOrCredentialsNeverDiscloseStalePasswords()
+    public async Task ConfigurationChangesKeepOriginalPassword_AndCredentialChangesHideWelcome()
     {
         using var first = new AuthApp { InitialPassword = "original-password" };
         using var client = first.CreateClient();
         Assert.Equal(JsonValueKind.Object, (await Setup(client)).ValueKind);
         using var changedConfig = new AuthApp { ExistingDb = first.DbFile, InitialPassword = "other-password" };
         using var otherClient = changedConfig.CreateClient();
-        Assert.Equal(JsonValueKind.Null, (await Setup(otherClient)).ValueKind);
+        Assert.Equal("original-password", (await Setup(otherClient)).GetProperty("password").GetString());
 
         var users = first.Services.GetRequiredService<UserRepository>();
         var admin = users.GetByUsername("superadmin")!;
@@ -89,12 +97,53 @@ public sealed class InitialSetupTests
     }
 
     [Fact]
+    public async Task RandomPasswordsDifferBetweenDatabases_AndSurviveFullRestartWithoutBeingResetByConfiguration()
+    {
+        string database;
+        string password;
+        using (var first = new AuthApp())
+        using (var client = first.CreateClient())
+        {
+            database = first.DbFile;
+            password = (await Setup(client)).GetProperty("password").GetString()!;
+        }
+        using (var independent = new AuthApp())
+        using (var client = independent.CreateClient())
+            Assert.NotEqual(password, (await Setup(client)).GetProperty("password").GetString());
+
+        using var restarted = new AuthApp { ExistingDb = database, InitialPassword = "new-config-must-not-reset-account" };
+        using var restartedClient = restarted.CreateClient();
+        Assert.Equal(password, (await Setup(restartedClient)).GetProperty("password").GetString());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await restartedClient.PostAsJsonAsync("/api/auth/login", new { username = "superadmin", password = "superadmin@" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await restartedClient.PostAsJsonAsync("/api/auth/login", new { username = "superadmin", password })).StatusCode);
+        Assert.Equal(JsonValueKind.Null, (await Setup(restartedClient)).ValueKind);
+    }
+
+    [Fact]
+    public async Task DamagedEncryptedWelcomeIsNeverReturnedAsCredentials()
+    {
+        using var app = new AuthApp();
+        using var client = app.CreateClient();
+        var welcome = await Setup(client);
+        using (var db = app.Services.GetRequiredService<Database>().CreateDbContext())
+        {
+            Assert.Equal(1, db.AuthSettings.Where(s => s.Key == "initial_admin_password")
+                .ExecuteUpdate(update => update.SetProperty(s => s.Value, "invalid-ciphertext")));
+        }
+        Assert.Equal(JsonValueKind.Null, (await Setup(client)).ValueKind);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/auth/login", new
+        {
+            username = "superadmin", password = welcome.GetProperty("password").GetString(),
+        })).StatusCode);
+    }
+
+    [Fact]
     public async Task ExistingAccountsWithoutWelcomeMarkerNeverReopenWelcome()
     {
         using var app = new AuthApp();
         var db = new Database(app.DbFile);
         db.Initialize();
-        var admin = Account("superadmin", "superadmin@", "admin");
+        var admin = Account("superadmin", "existing-password", "admin");
         new UserRepository(db).Create(admin);
         using var client = app.CreateClient();
         Assert.Equal(JsonValueKind.Null, (await Setup(client)).ValueKind);

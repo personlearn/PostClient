@@ -25,7 +25,9 @@ public static class ProjectsEndpoints
             input.CreatedAt = now;
             input.UpdatedAt = now;
             input.EndpointCount = 0;
-            repo.Create(input);
+            try { repo.Create(input); }
+            catch (Exception ex) when (PersistenceErrors.IsUniqueViolation(ex))
+            { return ApiResults.Error($"项目标识“{input.Key}”已存在", 409); }
             return Results.Created($"/api/projects/{input.Id}", input);
         });
 
@@ -38,7 +40,9 @@ public static class ProjectsEndpoints
             input.Id = id;
             input.CreatedAt = existing.CreatedAt;
             input.UpdatedAt = Clock.NowIso();
-            repo.Update(input);
+            try { repo.Update(input); }
+            catch (Exception ex) when (PersistenceErrors.IsUniqueViolation(ex))
+            { return ApiResults.Error($"项目标识“{input.Key}”已存在", 409); }
             return Results.Ok(input);
         });
 

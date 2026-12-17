@@ -35,6 +35,7 @@ data/
 *.sqlite3.*
 
 # Private credentials and certificates
+postclient-keyring/
 secrets.json
 credentials.json
 *.pem

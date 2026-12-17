@@ -3,7 +3,7 @@
 面向个人与小团队内网使用的接口文档管理工具：按项目管理接口，粘贴 cURL 自动生成结构化接口文档（字段表 + JSON 示例 + cURL 示例），支持导出 Markdown / zip / JSONL，支持在线发包调试，并通过 **MCP** 把接口能力暴露给 AI 助手（HTTP 与 stdio 两种传输）。
 
 - 前端：Vue 3 + Vite + TypeScript + Element Plus + Pinia + markdown-it
-- 后端：.NET 11（ASP.NET Core Minimal API）+ SQLite（Microsoft.Data.Sqlite，WAL）+ ModelContextProtocol SDK
+- 后端：.NET 11（ASP.NET Core Minimal API）+ EF Core 11 + SQLite（WAL）+ ModelContextProtocol SDK
 - 部署形态：本机单进程，前端构建产物由后端从 `wwwroot` 直接托管
 
 ---
@@ -68,7 +68,7 @@ npm run dev        # http://localhost:5173，/api 与 /mcp 代理到 5080
 | `Auth:JwtSigningKey` | `Auth__JwtSigningKey` | 空（自动生成） | 非空时至少 32 字节；未配置时随机生成并持久化到本地数据库，重启后沿用 |
 | `Auth:TokenLifetimeHours` | `Auth__TokenLifetimeHours` | `8` | JWT 有效小时数，范围 1–168 |
 
-除登录和首次欢迎信息接口外，`/api` 和 `/mcp` 均要求 `Authorization: Bearer <JWT>`；原有共享 API Key 不再提供访问权限。前端登录后自动携带 JWT，令牌保存在当前标签页的 sessionStorage。退出登录、修改密码、管理员修改账户权限或停用/删除账户后，旧令牌立即失效（账户更新会撤销该账户的全部会话）。密码仅以哈希保存，API 不返回密码哈希和令牌版本。欢迎信息仅在首次初始化且管理员尚未成功登录时提供，响应禁止缓存，关闭状态随数据库持久保存；升级已有账户的数据库不会重新开启欢迎页。
+除登录和首次欢迎信息接口外，`/api` 和 `/mcp` 均要求 `Authorization: Bearer <JWT>`；原有共享 API Key 不再提供访问权限。前端登录后自动携带 JWT，令牌保存在当前标签页的 sessionStorage。退出登录、修改密码、管理员修改账户权限或停用/删除账户后，旧令牌立即失效（账户更新会撤销该账户的全部会话）。账户密码以哈希保存，API 不返回密码哈希和令牌版本。欢迎信息在管理员首次成功登录前加密暂存，响应禁止缓存，登录成功即删除临时信息并永久关闭欢迎页；升级已有账户的数据库不会重新开启欢迎页。
 
 JWT 配置示例（签名密钥建议通过环境变量设置，真实值不要提交 Git）：
 
@@ -78,6 +78,31 @@ JWT 配置示例（签名密钥建议通过环境变量设置，真实值不要�
   "TokenLifetimeHours": 8
 }
 ```
+
+---
+
+## 数据库与 EF Core 迁移
+
+实体映射集中在 `src/PostClient.Data/PostClientDbContext.cs`，结构变更记录在 `src/PostClient.Data/Migrations`。项目、接口、历史版本、账户和项目授权的查询与写入均通过 EF Core；每次仓储操作创建独立上下文，HTTP 和 stdio MCP 可同时访问同一数据库。
+
+Web 和 stdio 启动时自动执行待应用的迁移。初始迁移兼容旧版 SQLite 数据库，会保留已有记录并补齐缺少的表、索引及迁移历史；后续结构调整通过新增迁移管理。升级时继续使用原数据库文件。
+
+修改实体映射后，从仓库根目录执行：
+
+```powershell
+cd src/PostClient.Api
+dotnet tool restore
+dotnet ef migrations add DescribeSchemaChange --project ../PostClient.Data --startup-project . --output-dir Migrations
+dotnet ef migrations has-pending-model-changes --project ../PostClient.Data --startup-project .
+```
+
+生成的迁移、Designer 文件和模型快照一起提交 Git。需要在启动前手动应用到指定数据库时，使用：
+
+```powershell
+dotnet ef database update --project ../PostClient.Data --startup-project . -- --db-path "C:/path/to/postclient.db"
+```
+
+设计时工厂只提供 EF 上下文，不启动 Web/MCP 或创建管理员。首次迁移使用兼容旧库的建表脚本；业务仓储不再维护 SQL 字符串。
 
 ---
 
@@ -192,15 +217,15 @@ stdio 模式需要连接与登录服务相同的数据库（以及相同的 `Aut
 PostClient/
 ├─ src/
 │  ├─ PostClient.Core/     模型、ULID、校验规则、Schema 推断/扁平化、cURL 分词与解析、cURL 生成、Markdown 导出
-│  ├─ PostClient.Data/     SQLite 初始化与仓储（ProjectRepository、EndpointRepository）
+│  ├─ PostClient.Data/     EF Core 上下文、实体映射、Migrations 与项目/接口/账户仓储
 │  └─ PostClient.Api/      Minimal API、导出/导入/代理发包、MCP 工具与 stdio 宿主、wwwroot（前端构建产物）
 ├─ tests/PostClient.Core.Tests/   xUnit 核心单元测试
-├─ tests/PostClient.Api.Tests/    登录、JWT、账户、项目权限和 HTTP MCP 集成测试
+├─ tests/PostClient.Api.Tests/    旧库迁移、事务、并发、登录、JWT、权限和 HTTP MCP 集成测试
 ├─ web/                    Vue 3 + Vite 前端
 └─ PostClient.slnx
 ```
 
-数据存储为单文件 SQLite（项目、接口、历史版本、账户、项目授权及自动生成的 JWT 签名密钥），备份直接复制 `.db` 文件即可（停服复制或用 SQLite 在线备份）。升级时保留现有数据库，启动时会自动补建账户及授权表。数据库、附属文件、备份及发布产物已加入 `.gitignore`。
+业务与账户数据存储于 SQLite（项目、接口、历史版本、账户、项目授权及自动生成的 JWT 签名密钥），可停服复制 `.db` 文件或用 SQLite 在线备份。升级时保留现有数据库，启动时会自动执行 EF Core 迁移。数据库旁的 `postclient-keyring` 目录用于保护临时欢迎信息，同机迁移时一并保留；Windows 上密钥使用本机 DPAPI 保护。数据库、密钥目录、附属文件、备份及发布产物已加入 `.gitignore`。
 
 ---
 
@@ -208,6 +233,6 @@ PostClient/
 
 ```powershell
 dotnet test tests/PostClient.Core.Tests          # 解析 / Schema / Markdown 单元测试
-dotnet test tests/PostClient.Api.Tests           # 独立临时数据库验证登录、JWT、账户和项目权限及 MCP 隔离
+dotnet test tests/PostClient.Api.Tests           # 独立临时数据库验证旧库迁移、事务回滚、并发、登录授权及 MCP 隔离
 cd web; npx vue-tsc@3 --noEmit; npm run build    # 前端类型检查与构建
 ```

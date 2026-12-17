@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Data.Sqlite;
 using PostClient.Api.Auth;
 using PostClient.Core;
 using PostClient.Data;
@@ -59,7 +58,7 @@ public static class AuthEndpoints
             };
             user.PasswordHash = hasher.HashPassword(user, input.Password!);
             try { users.Create(user); }
-            catch (SqliteException ex) when (ex.SqliteErrorCode == 19) { return ApiResults.Error("用户名已存在或项目已被删除，请刷新重试", 409); }
+            catch (Exception ex) when (PersistenceErrors.IsConstraintViolation(ex)) { return ApiResults.Error("用户名已存在或项目已被删除，请刷新重试", 409); }
             return Results.Created($"/api/users/{user.Id}", user);
         });
         app.MapPut("/api/users/{id}", (string id, SaveUserInput input, AccessControl access, UserRepository users, ProjectRepository projects, IPasswordHasher<UserAccount> hasher) =>
@@ -77,7 +76,7 @@ public static class AuthEndpoints
             if (!string.IsNullOrEmpty(input.Password)) user.PasswordHash = hasher.HashPassword(user, input.Password);
             user.TokenVersion = Guid.NewGuid().ToString("N");
             try { users.Update(user); }
-            catch (SqliteException ex) when (ex.SqliteErrorCode == 19) { return ApiResults.Error("用户名已存在或项目已被删除，请刷新重试", 409); }
+            catch (Exception ex) when (PersistenceErrors.IsConstraintViolation(ex)) { return ApiResults.Error("用户名已存在或项目已被删除，请刷新重试", 409); }
             return Results.Ok(user);
         });
         app.MapDelete("/api/users/{id}", (string id, AccessControl access, UserRepository users) =>
