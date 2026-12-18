@@ -91,6 +91,8 @@ export interface RevisionInfo {
   name?: string
   method?: string
   path?: string
+  changeNote?: string
+  changedBy?: string
 }
 
 export interface HttpSendResult {

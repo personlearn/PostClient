@@ -79,10 +79,13 @@ public sealed class DataTests
         Assert.Equal(JsonDefaults.Serialize(endpoint.Request), JsonDefaults.Serialize(migrated.Request));
         Assert.Equal(JsonDefaults.Serialize(endpoint.Responses), JsonDefaults.Serialize(migrated.Responses));
         Assert.Equal(snapshot, JsonDefaults.Serialize(endpoints.GetRevision(endpoint.Id, 100)));
-        Assert.Equal(100, Assert.Single(endpoints.ListRevisions(endpoint.Id)).Id);
+        var migratedRevision = Assert.Single(endpoints.ListRevisions(endpoint.Id));
+        Assert.Equal(100, migratedRevision.Id);
+        Assert.Null(migratedRevision.ChangeNote);
+        Assert.Null(migratedRevision.ChangedBy);
         Assert.True(endpoints.ListRevisions(endpoints.Create("legacy-project", Endpoint("/new")).Id)[0].Id > 100);
         using var context = db.CreateDbContext();
-        Assert.Equal(3, context.Database.GetAppliedMigrations().Count());
+        Assert.Equal(4, context.Database.GetAppliedMigrations().Count());
         Assert.Empty(context.Database.GetPendingMigrations());
         Assert.False(context.Database.HasPendingModelChanges());
         context.Database.OpenConnection();

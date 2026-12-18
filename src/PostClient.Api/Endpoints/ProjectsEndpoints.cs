@@ -58,14 +58,16 @@ public static class ProjectsEndpoints
             return Results.Ok(new { items, total });
         });
 
-        g.MapPost("/{projectId}/endpoints", (string projectId, EndpointDetail input,
-            ProjectRepository projects, EndpointRepository repo, HttpRequest request) =>
+        g.MapPost("/{projectId}/endpoints", (string projectId, EndpointWriteInput input,
+            ProjectRepository projects, EndpointRepository repo, HttpRequest request, AccessControl access) =>
         {
             if (projects.Get(projectId) is null) return ApiResults.Error("项目不存在", 404);
+            if (input.Group is not null) input.Tag = input.Group;
+            if (EndpointWriteInput.ValidateNote(input.ChangeNote) is { } noteError) return ApiResults.Error(noteError, 400);
             if (EndpointRules.NormalizeAndValidate(input) is { } err) return ApiResults.Error(err, 400);
             try
             {
-                var created = repo.Create(projectId, input);
+                var created = repo.Create(projectId, input, input.ChangeNote, access.Current?.Username);
                 return Results.Created($"{request.PathBase}/api/endpoints/{created.Id}", created);
             }
             catch (DuplicateEndpointException ex)

@@ -1,3 +1,4 @@
+using PostClient.Api.Auth;
 using PostClient.Core;
 using PostClient.Core.Markdown;
 using PostClient.Data;
@@ -11,11 +12,13 @@ public static class EndpointsEndpoints
         app.MapGet("/api/endpoints/{id}", (string id, EndpointRepository repo) =>
             repo.Get(id) is { } ep ? Results.Ok(ep) : ApiResults.Error("接口不存在", 404));
 
-        app.MapPut("/api/endpoints/{id}", (string id, EndpointDetail input, EndpointRepository repo) =>
+        app.MapPut("/api/endpoints/{id}", (string id, EndpointWriteInput input, EndpointRepository repo, AccessControl access) =>
         {
             if (input.Version <= 0) return ApiResults.Error("缺少 version：请先读取最新接口再保存", 400);
+            if (input.Group is not null) input.Tag = input.Group;
+            if (EndpointWriteInput.ValidateNote(input.ChangeNote) is { } noteError) return ApiResults.Error(noteError, 400);
             if (EndpointRules.NormalizeAndValidate(input) is { } err) return ApiResults.Error(err, 400);
-            var r = repo.Update(id, input);
+            var r = repo.Update(id, input, input.ChangeNote, access.Current?.Username);
             return r.Status switch
             {
                 UpdateStatus.NotFound => ApiResults.Error("接口不存在", 404),
@@ -65,9 +68,9 @@ public static class EndpointsEndpoints
             return snap is null ? ApiResults.Error("历史版本不存在", 404) : Results.Ok(snap);
         });
 
-        app.MapPost("/api/endpoints/{id}/revisions/{revId:long}/restore", (string id, long revId, EndpointRepository repo) =>
+        app.MapPost("/api/endpoints/{id}/revisions/{revId:long}/restore", (string id, long revId, EndpointRepository repo, AccessControl access) =>
         {
-            var r = repo.RestoreRevision(id, revId);
+            var r = repo.RestoreRevision(id, revId, access.Current?.Username);
             return r.Status switch
             {
                 UpdateStatus.NotFound => ApiResults.Error("接口或历史版本不存在", 404),

@@ -208,6 +208,12 @@ watch(activeTab, (t) => {
             <el-table-column label="保存时间" width="170">
               <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
             </el-table-column>
+            <el-table-column label="操作人" min-width="110">
+              <template #default="{ row }">{{ row.changedBy || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="变更备注" min-width="240">
+              <template #default="{ row }">{{ row.changeNote || '—' }}</template>
+            </el-table-column>
             <el-table-column label="操作" width="170" align="right">
               <template #default="{ row }">
                 <el-button size="small" text @click="viewRevision(row)">查看</el-button>

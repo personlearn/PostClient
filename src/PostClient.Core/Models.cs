@@ -63,7 +63,7 @@ public class EndpointSummary
     public string? ProjectName { get; set; }
 }
 
-public sealed class EndpointDetail : EndpointSummary
+public class EndpointDetail : EndpointSummary
 {
     public string? Description { get; set; }
     public RequestDef Request { get; set; } = new();
@@ -140,4 +140,6 @@ public sealed class RevisionInfo
     public string? Name { get; set; }
     public string? Method { get; set; }
     public string? Path { get; set; }
+    public string? ChangeNote { get; set; }
+    public string? ChangedBy { get; set; }
 }

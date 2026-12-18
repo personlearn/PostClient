@@ -1,0 +1,197 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace PostClient.Api.Tests;
+
+public sealed partial class AuthTests
+{
+    [Fact]
+    public async Task McpSyncPreviewsThenCommitsRetriesAndSkipsWithoutAddingVersions()
+    {
+        using var app = new AuthApp();
+        using var admin = (await Login(app)).Client;
+        await CreateProject(admin, "sales");
+        await InitializeMcp(admin);
+        var tools = (await Rpc(admin, "tools/list", new { })).GetProperty("tools");
+        Assert.Contains(tools.EnumerateArray(), tool => tool.GetProperty("name").GetString() == "sync_endpoints");
+        var initial = (await Tool(admin, "create_endpoint", new
+        {
+            projectKey = "sales", tag = "legacy-group",
+            endpoint = new { name = "修改批次", method = "PATCH", path = "/batches/{id}", tags = new[] { "first", "second" } },
+        })).GetProperty("endpoint");
+        var id = initial.GetProperty("id").GetString();
+        var update = new
+        {
+            name = "修改批次", method = " patch ", path = "batches/{id}", group = "miniprogarm", tag = "ignored",
+            tags = new[] { "second", "first" },
+            request = new { body = new { type = "json", example = new { IsDifferenceReport = 0 } } },
+        };
+        var create = new
+        {
+            name = "新增批次", method = "POST", path = "/batches", tag = "miniprogarm", tags = new[] { "销量精确提报" },
+        };
+        const string createNote = "新增可选参数 IsDifferenceReport，1 表示差异提报，0 表示普通提报，省略时按 0 保存。";
+        const string updateNote = "省略或传 null 保留原值，显式传 0 可取消差异提报标记。";
+        var preview = (await Tool(admin, "sync_endpoints", new
+        {
+            projectKey = "sales", changeNote = createNote,
+            items = new object[] { new { endpoint = update, changeNote = updateNote }, new { endpoint = create } },
+        })).GetProperty("items");
+        Assert.Equal("updated", preview[0].GetProperty("status").GetString());
+        Assert.Equal(id, preview[0].GetProperty("endpointId").GetString());
+        Assert.Equal(1, preview[0].GetProperty("expectedVersion").GetInt32());
+        Assert.Equal(new[] { "group", "request.body" }, preview[0].GetProperty("changedFields").Deserialize<string[]>());
+        Assert.Equal("created", preview[1].GetProperty("status").GetString());
+        Assert.Equal(0, preview[1].GetProperty("expectedVersion").GetInt32());
+        Assert.Equal(1, (await Tool(admin, "list_endpoints", new { projectKey = "sales" })).GetProperty("total").GetInt32());
+        Assert.Single((await Tool(admin, "list_endpoint_revisions", new { id })).GetProperty("revisions").EnumerateArray());
+
+        var concurrent = JsonNode.Parse(initial.GetRawText())!.AsObject();
+        concurrent["summary"] = "Another editor saved first";
+        Assert.Equal(2, (await Tool(admin, "update_endpoint", new { endpoint = concurrent })).GetProperty("endpoint").GetProperty("version").GetInt32());
+        var commitArgs = new
+        {
+            projectKey = "sales", mode = "commit", changeNote = createNote,
+            items = new object[]
+            {
+                new { endpoint = update, expectedVersion = 1, changeNote = updateNote },
+                new { endpoint = create, expectedVersion = 0 },
+                new { endpoint = new { method = "invalid", path = "/invalid" } },
+                new { endpoint = create, expectedVersion = 0 },
+            },
+        };
+        var results = (await Tool(admin, "sync_endpoints", commitArgs)).GetProperty("items");
+        Assert.Equal("conflict", results[0].GetProperty("status").GetString());
+        Assert.Equal(2, results[0].GetProperty("currentVersion").GetInt32());
+        Assert.Equal(id, results[0].GetProperty("endpointId").GetString());
+        Assert.Equal("created", results[1].GetProperty("status").GetString());
+        Assert.Equal(1, results[1].GetProperty("version").GetInt32());
+        var createdId = results[1].GetProperty("endpointId").GetString();
+        Assert.Equal("error", results[2].GetProperty("status").GetString());
+        Assert.Equal("error", results[3].GetProperty("status").GetString());
+
+        var retryArgs = new
+        {
+            projectKey = "sales", mode = "commit",
+            items = new[] { new { endpoint = new { update.name, update.method, update.path, update.group, update.tags, update.request, summary = "Another editor saved first" }, expectedVersion = 2, changeNote = updateNote } },
+        };
+        var retried = (await Tool(admin, "sync_endpoints", retryArgs)).GetProperty("items")[0];
+        Assert.Equal("updated", retried.GetProperty("status").GetString());
+        Assert.Equal(id, retried.GetProperty("endpointId").GetString());
+        Assert.Equal(3, retried.GetProperty("version").GetInt32());
+        Assert.Equal("skipped", (await Tool(admin, "sync_endpoints", retryArgs)).GetProperty("items")[0].GetProperty("status").GetString());
+        Assert.Equal("skipped", (await Tool(admin, "sync_endpoints", commitArgs)).GetProperty("items")[1].GetProperty("status").GetString());
+        var unchanged = (await Tool(admin, "sync_endpoints", new { projectKey = "sales", items = retryArgs.items })).GetProperty("items")[0];
+        Assert.Equal("skipped", unchanged.GetProperty("status").GetString());
+        Assert.Empty(unchanged.GetProperty("changedFields").EnumerateArray());
+        var removedTag = (await Tool(admin, "sync_endpoints", new { projectKey = "sales", mode = "commit", items = new[] { new { endpoint = new { name = "changed", method = "PATCH", path = "/batches/{id}" } } } })).GetProperty("items")[0];
+        Assert.Equal("conflict", removedTag.GetProperty("status").GetString());
+        Assert.Equal(3, removedTag.GetProperty("currentVersion").GetInt32());
+
+        var history = await admin.GetFromJsonAsync<JsonElement>($"/api/endpoints/{id}/revisions");
+        Assert.Equal(new[] { 3, 2, 1 }, history.EnumerateArray().Select(row => row.GetProperty("version").GetInt32()));
+        Assert.Equal(updateNote, history[0].GetProperty("changeNote").GetString());
+        Assert.Equal("superadmin", history[0].GetProperty("changedBy").GetString());
+        Assert.True(history[0].GetProperty("createdAt").TryGetDateTimeOffset(out _));
+        Assert.False(history[1].TryGetProperty("changeNote", out _));
+        var createdHistory = (await Tool(admin, "list_endpoint_revisions", new { id = createdId })).GetProperty("revisions");
+        Assert.Equal(createNote, Assert.Single(createdHistory.EnumerateArray()).GetProperty("changeNote").GetString());
+    }
+
+    [Fact]
+    public async Task McpSingleResultPreservesLegacyFieldsAndMasksSecretsOnSuccessAndConflict()
+    {
+        using var app = new AuthApp();
+        var (admin, _, jwt) = await Login(app);
+        using var client = admin;
+        await CreateProject(client, "secure");
+        await InitializeMcp(client);
+        const string bearer = "sample-target-bearer";
+        const string cookie = "sample-target-cookie";
+        const string apiKey = "sample-api-key";
+        var fromCurl = await Tool(client, "create_endpoint", new
+        {
+            projectKey = "secure", curl = "curl -X POST 'https://example.test/curl-group' -H 'X-Sample: demo'",
+            endpoint = new { name = "cURL example", group = "curl-group", tag = "old" },
+        });
+        var parsed = fromCurl.GetProperty("endpoint");
+        Assert.Equal("POST", parsed.GetProperty("method").GetString());
+        Assert.Equal("/curl-group", parsed.GetProperty("path").GetString());
+        Assert.Equal("curl-group", parsed.GetProperty("tag").GetString());
+        Assert.Single(parsed.GetProperty("request").GetProperty("headers").EnumerateArray());
+        var created = await Tool(client, "create_endpoint", new
+        {
+            projectKey = "secure", tag = "old", group = "miniprogarm", tags = new[] { "销量精确提报" }, maskSecrets = true,
+            changeNote = "记录文档的请求头和认证示例。",
+            endpoint = new
+            {
+                name = "示例", method = "GET", path = "/secure", group = "nested",
+                request = new { auth = new { type = "bearer", token = bearer }, headers = new[] { new { name = "Cookie", example = cookie }, new { name = "X-Api-Key", example = apiKey } } },
+                responses = new[] { new { status = 200, headers = new[] { new { name = "Set-Cookie", example = cookie } } } },
+            },
+        });
+        var endpoint = created.GetProperty("endpoint");
+        var id = endpoint.GetProperty("id").GetString();
+        Assert.Equal("secure", created.GetProperty("projectKey").GetString());
+        Assert.Equal("miniprogarm", endpoint.GetProperty("group").GetString());
+        Assert.Equal("miniprogarm", endpoint.GetProperty("tag").GetString());
+        AssertMasked(created);
+        var maskedGet = await Tool(client, "get_endpoint", new { id, maskSecrets = true });
+        Assert.Equal(created.GetRawText(), maskedGet.GetRawText());
+        var unmasked = (await Tool(client, "get_endpoint", new { id })).GetProperty("endpoint");
+        Assert.Contains(bearer, unmasked.GetRawText());
+        var change = JsonNode.Parse(unmasked.GetRawText())!.AsObject();
+        change["summary"] = "修改摘要";
+        var updated = await Tool(client, "update_endpoint", new { endpoint = change, group = "renamed", tag = "ignored", maskSecrets = true });
+        AssertMasked(updated);
+        Assert.Equal("renamed", updated.GetProperty("endpoint").GetProperty("tag").GetString());
+        Assert.Equal("secure", updated.GetProperty("projectKey").GetString());
+        var stale = await Tool(client, "update_endpoint", new { endpoint = change, maskSecrets = true });
+        AssertMasked(stale);
+        Assert.Equal(2, stale.GetProperty("current").GetProperty("version").GetInt32());
+        var batch = await Tool(client, "sync_endpoints", new { projectKey = "secure", mode = "commit", items = new[] { new { endpoint = change, expectedVersion = 1 } } });
+        Assert.Equal("conflict", batch.GetProperty("items")[0].GetProperty("status").GetString());
+        foreach (var secret in new[] { bearer, cookie, apiKey, jwt }) Assert.DoesNotContain(secret, batch.GetRawText());
+        Assert.Equal(1, (await Tool(client, "list_endpoints", new { projectKey = "secure", group = "renamed", tag = "old", tags = new[] { "销量精确提报" } })).GetProperty("total").GetInt32());
+        Assert.Equal(1, (await Tool(client, "search_endpoints", new { group = "renamed", tags = new[] { "销量精确提报" } })).GetProperty("total").GetInt32());
+        var docs = await Rpc(client, "tools/call", new { name = "get_project_doc", arguments = new { projectKey = "secure", group = "renamed", tag = "old", maskSecrets = true } });
+        var md = docs.GetProperty("content")[0].GetProperty("text").GetString()!;
+        Assert.Contains("/secure", md);
+        foreach (var secret in new[] { bearer, cookie, apiKey, jwt }) Assert.DoesNotContain(secret, md);
+
+        void AssertMasked(JsonElement result)
+        {
+            var text = result.GetRawText();
+            Assert.Contains("<redacted>", text);
+            foreach (var secret in new[] { bearer, cookie, apiKey, jwt }) Assert.DoesNotContain(secret, text);
+        }
+    }
+
+    [Fact]
+    public async Task McpSyncRequiresEditRightsAndRevisionListingRequiresReadRights()
+    {
+        using var app = new AuthApp();
+        using var admin = (await Login(app)).Client;
+        var project = await CreateProject(admin, "restricted");
+        var projectId = project.GetProperty("id").GetString()!;
+        var created = await admin.PostAsJsonAsync($"/api/projects/{projectId}/endpoints", new { name = "only admin", method = "GET", path = "/restricted", changeNote = "API note" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        await CreateUser(admin, "viewer", [projectId]);
+        await CreateUser(admin, "outsider", []);
+        using var viewer = (await Login(app, "viewer", "test-password")).Client;
+        using var outsider = (await Login(app, "outsider", "test-password")).Client;
+        await InitializeMcp(viewer);
+        await InitializeMcp(outsider);
+        var items = new[] { new { endpoint = new { name = "x", method = "POST", path = "/new" }, expectedVersion = 0 } };
+        foreach (var mode in new[] { "preview", "commit" })
+        {
+            Assert.Contains("编辑权限", (await Tool(viewer, "sync_endpoints", new { projectKey = "restricted", items, mode })).GetProperty("error").GetString());
+            Assert.Contains("无权", (await Tool(outsider, "sync_endpoints", new { projectKey = "restricted", items, mode })).GetProperty("error").GetString());
+        }
+        Assert.Equal("API note", (await Tool(viewer, "list_endpoint_revisions", new { id })).GetProperty("revisions")[0].GetProperty("changeNote").GetString());
+        Assert.Contains("无权", (await Tool(outsider, "list_endpoint_revisions", new { id })).GetProperty("error").GetString());
+    }
+}

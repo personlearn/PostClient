@@ -148,7 +148,7 @@ dotnet ef database update --project ../PostClient.Data --startup-project . -- --
 
 ## MCP 接入
 
-已暴露 9 个工具：`list_projects`、`list_endpoints`、`search_endpoints`、`get_endpoint`、`get_project_doc`、`parse_curl`、`create_endpoint`（支持 `curl` 文本、结构化 `endpoint` 或两者叠加）、`update_endpoint`（必须带 `version`，冲突返回当前版本）、`delete_endpoint`（必须 `confirm=true`）。
+已暴露 11 个工具：`list_projects`、`list_endpoints`、`search_endpoints`、`get_endpoint`、`get_project_doc`、`parse_curl`、`create_endpoint`（支持 `curl` 文本、结构化 `endpoint` 或两者叠加）、`update_endpoint`（必须带 `version`，冲突返回当前版本）、`delete_endpoint`（必须 `confirm=true`）、`sync_endpoints`、`list_endpoint_revisions`。
 
 ### 方式一：HTTP（流式）
 
@@ -189,7 +189,115 @@ dotnet ef database update --project ../PostClient.Data --startup-project . -- --
 
 stdio 模式需要连接与登录服务相同的数据库（以及相同的 `Auth__JwtSigningKey`，如果显式配置过），会校验 `POSTCLIENT_MCP_TOKEN` 并遵守账户项目权限；未提供有效 JWT 时拒绝启动。日志写到 stderr（Warning 及以上），stdout 只用于 MCP 协议帧。建议先用 `dotnet publish src/PostClient.Api -c Release -o publish` 再指向 `publish\PostClient.Api.dll`。
 
-MCP 中 `tag` 是原有的分组字段，`tags` 是标签数组。`list_endpoints`、`search_endpoints` 和 `get_project_doc` 可传 `tags` 筛选。`search_endpoints` 可以只传标签。创建时可传 `tags`，更新时通过 `endpoint.tags` 设置标签，传 `[]` 清除。
+MCP 使用 `group` 表示分组，旧 `tag` 仍可用。同一调用内两者都有值时，`group` 优先。`tags` 是独立的标签数组，筛选时要求接口包含全部指定标签。保存时用 `group: ""` 清除分组，用 `tags: []` 清除标签。更新时省略 `tags` 会保留原标签。分组在 MCP 响应中同时以 `group` 和 `tag` 返回，便于旧客户端读取。
+
+| MCP 工具 | 参数及返回 |
+| --- | --- |
+| `create_endpoint` | `projectKey`、`curl` 或 `endpoint`，可选 `name`、`group`、`tag`、`tags`、`changeNote`、`maskSecrets`。`endpoint` 内也可提供 `group`、`tag`、`tags` 和 `changeNote`。 |
+| `get_endpoint` | 通过 `id` 或 `projectKey` + `method` + `path` 取得完整定义。可选 `maskSecrets`。 |
+| `update_endpoint` | 提交完整 `endpoint`，包含 `id` 和当前 `version`。可选 `group`、`tag`、`tags`、`changeNote`、`maskSecrets`。冲突仍通过 `error` 和 `current` 返回。 |
+| `list_endpoints`、`search_endpoints`、`get_project_doc` | 可传 `group`（`tag` 为旧别名）和 `tags` 筛选。`search_endpoints` 可以只传分组或标签。 |
+| `sync_endpoints` | 按 `projectKey` 同步 1–100 条 `items`，默认 `mode: "preview"`，用 `mode: "commit"` 提交。可提供公共 `changeNote`。 |
+| `list_endpoint_revisions` | 传接口 `id`，返回 `endpointId` 和 `revisions`。每条记录含 `version`、`createdAt`、`changedBy`（保存时的用户名）和 `changeNote`（有备注时返回）。历史数据可能缺少操作人和备注。 |
+
+`create_endpoint`、`get_endpoint`、`update_endpoint` 使用相同的成功结构。下面是一个无参数的接口示例。
+
+```json
+{
+  "projectKey": "sales",
+  "projectName": "销量提报",
+  "baseUrl": "https://api.example.com",
+  "endpoint": {
+    "id": "01M9Z16P1FJQNVB85Q3A302X3F",
+    "projectId": "01M9Z16P1FJQNVB85Q3A302X00",
+    "name": "查询销量批次",
+    "method": "GET",
+    "path": "/api/sales/batches",
+    "group": "miniprogarm",
+    "tag": "miniprogarm",
+    "tags": ["销量精确提报"],
+    "status": "active",
+    "sortOrder": 0,
+    "version": 1,
+    "createdAt": "2026-12-18T06:00:00.000Z",
+    "updatedAt": "2026-12-18T06:00:00.000Z",
+    "request": { "headers": [], "pathParams": [], "queryParams": [], "body": { "type": "none" }, "auth": { "type": "none" } },
+    "responses": []
+  }
+}
+```
+
+需要展示或分享返回值时，可传 `maskSecrets: true`，对结构化认证令牌、密码以及 Authorization、Cookie、API Key 等敏感头示例脱敏。单条更新的 `current` 冲突结果也受此选项控制，默认返回原定义以兼容已有调用。脱敏结果用于阅读，提交修改时应使用可写的完整定义。批量结果只返回状态、版本和变化的字段名，适合直接展示。`get_project_doc` 仍支持 `maskSecrets: true`。备注写一两句话，说明改动、默认行为以及调用方是否需要调整。备注最长 1000 字符。
+
+### 批量同步示例
+
+先在 MCP 客户端调用 `sync_endpoints`，把 `sales` 换成 `list_projects` 返回的项目标识。如果已有同方法、同路径的接口，先用 `get_endpoint` 读取其完整定义，再把变更合并到 `items[].endpoint`。批量同步按完整定义写入，并保留接口 ID 与版本历史。两个模式都需要项目的编辑权限。同批重复的方法和路径以首条为准，后续重复项返回 `error`。
+
+```json
+{
+  "projectKey": "sales",
+  "mode": "preview",
+  "changeNote": "新增可选参数 IsDifferenceReport，1 表示差异提报，0 表示普通提报，省略时按 0 保存。",
+  "items": [
+    {
+      "endpoint": {
+        "name": "新增销量批次",
+        "method": "POST",
+        "path": "/api/sales/batches",
+        "group": "miniprogarm",
+        "tags": ["销量精确提报"],
+        "request": { "body": { "type": "json", "example": { "IsDifferenceReport": 0 } } }
+      }
+    },
+    {
+      "changeNote": "省略或传 null 保留原值，显式传 0 可取消差异提报标记。",
+      "endpoint": {
+        "name": "修改销量批次",
+        "method": "PATCH",
+        "path": "/api/sales/batches/{id}",
+        "group": "miniprogarm",
+        "tags": ["销量精确提报"],
+        "request": { "body": { "type": "json", "example": { "IsDifferenceReport": 1 } } }
+      }
+    }
+  ]
+}
+```
+
+预览按输入顺序给出 `created`、`updated`、`skipped` 或 `error`。例如第一条预计新增、第二条预计更新 `request.body`，`expectedVersion` 分别是 `0` 和 `3`。提交时复用相同接口定义，改成 `"mode": "commit"`，并分别在对应条目填 `"expectedVersion": 0` 和 `"expectedVersion": 3`。`0` 表示预期新增，更新则填写预览返回的当前版本。`index` 从 `0` 开始。预览里的 `version` 是当前版本，提交成功时则是保存后的版本。
+
+```json
+{
+  "projectKey": "sales",
+  "mode": "commit",
+  "items": [
+    {
+      "index": 0,
+      "status": "created",
+      "method": "POST",
+      "path": "/api/sales/batches",
+      "endpointId": "01M9Z16P1FJQNVB85Q3A302X3F",
+      "version": 1,
+      "expectedVersion": 0,
+      "changedFields": []
+    },
+    {
+      "index": 1,
+      "status": "conflict",
+      "method": "PATCH",
+      "path": "/api/sales/batches/{id}",
+      "endpointId": "01M9Z16P1FJQNVB85Q3A302X4F",
+      "version": 4,
+      "expectedVersion": 4,
+      "currentVersion": 4,
+      "changedFields": ["request.body"],
+      "error": "版本已变化，请检查当前接口后重试此条"
+    }
+  ]
+}
+```
+
+冲突只影响对应条目。用 `get_endpoint` 读取其最新定义，合并改动后填入新的 `expectedVersion`，即可只重试这一条。已保存过的相同内容重复提交会得到 `skipped` 和现有版本。仅修改备注也会跳过。单项 `changeNote` 优先于 `endpoint.changeNote`，其次使用批次公共备注。传空字符串可覆盖公共备注并留空。
 
 `create_endpoint` 的 `curl` 用法示例：传入一段 `curl 'https://api.example.com/api/v1/items' -H 'Content-Type: application/json' -d '{"sku":"A1","qty":2}'`，即可解析并保存为接口（方法、路径、字段表、示例一并生成）。
 
@@ -209,11 +317,11 @@ MCP 中 `tag` 是原有的分组字段，`tags` 是标签数组。`list_endpoint
 | `GET /api/projects` | 项目列表（含接口数量） |
 | `POST /api/projects` · `GET/PUT/DELETE /api/projects/{id}` | 项目增删改查（重名 409） |
 | `GET /api/projects/{id}/endpoints` | 接口列表，支持 `keyword`、`tag`（分组）、`tags`、`method`、`page`、`pageSize` |
-| `POST /api/projects/{id}/endpoints` | 新建接口（同项目内方法+路径重复 409） |
-| `GET/PUT/DELETE /api/endpoints/{id}` | 接口详情 / 更新（必须带 `version`，过期 409 返回 `current`）/ 删除 |
+| `POST /api/projects/{id}/endpoints` | 新建接口，可传 `changeNote`（同项目内方法+路径重复 409） |
+| `GET/PUT/DELETE /api/endpoints/{id}` | 接口详情 / 更新（必须带 `version`，可传 `changeNote`，过期 409 返回 `current`）/ 删除 |
 | `GET /api/endpoints/{id}/doc?mask=true` | 单接口 Markdown |
 | `GET /api/endpoints/{id}/curl?mask=true` | 单接口 cURL 示例 |
-| `GET /api/endpoints/{id}/revisions` · `GET /revisions/{revId}` · `POST /revisions/{revId}/restore` | 历史版本查看与恢复 |
+| `GET /api/endpoints/{id}/revisions` · `GET /revisions/{revId}` · `POST /revisions/{revId}/restore` | 历史版本查看与恢复，列表返回备注及操作人 |
 | `GET /api/projects/{id}/doc?mask=` | 项目 Markdown，可传 `tags` 筛选 |
 | `GET /api/projects/{id}/export?format=md\|zip\|jsonl&mask=` | 导出下载，可传 `tags` 筛选 |
 | `POST /api/projects/{id}/import?mode=merge\|replace` | 导入 JSONL（纯文本请求体，上限 10MB） |

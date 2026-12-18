@@ -27,7 +27,7 @@ public sealed class AuthApp : WebApplicationFactory<Program>
     }
 }
 
-public sealed class AuthTests
+public sealed partial class AuthTests
 {
     private static async Task<(HttpClient Client, JsonElement User, string Token)> Login(AuthApp app, string name = "superadmin", string? password = null)
     {
@@ -385,7 +385,13 @@ public sealed class AuthTests
         var record = await CreateUser(admin, "limited", [allowedId]);
         var (limited, _, _) = await Login(app, "limited", "test-password");
         await InitializeMcp(limited);
-        Assert.Equal(9, (await Rpc(limited, "tools/list", new { })).GetProperty("tools").GetArrayLength());
+        var toolNames = (await Rpc(limited, "tools/list", new { })).GetProperty("tools")
+            .EnumerateArray().Select(tool => tool.GetProperty("name").GetString()).ToHashSet();
+        Assert.Subset(toolNames, new HashSet<string?>
+        {
+            "list_projects", "list_endpoints", "search_endpoints", "get_endpoint", "get_project_doc",
+            "parse_curl", "create_endpoint", "update_endpoint", "delete_endpoint", "sync_endpoints", "list_endpoint_revisions",
+        });
         Assert.Equal("allowed", Assert.Single((await Tool(limited, "list_projects", new { })).EnumerateArray()).GetProperty("key").GetString());
         Assert.Equal(allowedEndpointId, (await Tool(limited, "get_endpoint", new { id = allowedEndpointId })).GetProperty("endpoint").GetProperty("id").GetString());
         var search = await Tool(limited, "search_endpoints", new { keyword = "needle", limit = 1 });

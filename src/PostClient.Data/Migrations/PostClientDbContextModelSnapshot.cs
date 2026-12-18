@@ -14,7 +14,7 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218033502_EndpointTags";
+    public override string LastMigrationId => "20261218064717_EndpointRevisionNotes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -237,6 +237,14 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER")
                     .HasColumnName("id");
+
+                b.Property<string>("ChangeNote")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("change_note");
+
+                b.Property<string>("ChangedBy")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("changed_by");
 
                 b.Property<string>("CreatedAt")
                     .IsRequired()

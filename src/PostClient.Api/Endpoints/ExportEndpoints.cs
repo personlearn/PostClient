@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using PostClient.Api.Auth;
 using PostClient.Core;
 using PostClient.Core.Markdown;
 using PostClient.Data;
@@ -50,7 +51,7 @@ public static class ExportEndpoints
         });
 
         // JSONL 导入：mode=merge（按 method+path 合并）或 mode=replace（清空项目下接口后导入）
-        app.MapPost("/api/projects/{id}/import", async (string id, string? mode, HttpRequest req, ProjectRepository projects, EndpointRepository repo) =>
+        app.MapPost("/api/projects/{id}/import", async (string id, string? mode, HttpRequest req, ProjectRepository projects, EndpointRepository repo, AccessControl access) =>
         {
             if (projects.Get(id) is null) return ApiResults.Error("项目不存在", 404);
 
@@ -90,7 +91,7 @@ public static class ExportEndpoints
             }
 
             var replace = string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase);
-            var result = repo.Import(id, items, replace);
+            var result = repo.Import(id, items, replace, access.Current?.Username);
             return Results.Ok(result);
         });
     }

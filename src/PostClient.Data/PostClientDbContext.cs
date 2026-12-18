@@ -23,6 +23,8 @@ public sealed class EndpointRevision
     public string EndpointId { get; set; } = "";
     public int Version { get; set; }
     public string SnapshotJson { get; set; } = "";
+    public string? ChangeNote { get; set; }
+    public string? ChangedBy { get; set; }
     public string CreatedAt { get; set; } = "";
 }
 

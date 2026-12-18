@@ -58,10 +58,11 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         return db.Endpoints.AsNoTracking().SingleOrDefault(e => e.ProjectId == projectId && e.Method == method && e.Path == path);
     }
 
-    public List<EndpointSummary> Search(string keyword, string? projectId = null, int limit = 30, string? userId = null, IEnumerable<string>? tags = null)
+    public List<EndpointSummary> Search(string keyword, string? projectId = null, int limit = 30, string? userId = null, IEnumerable<string>? tags = null, string? group = null)
     {
         using var db = factory.CreateDbContext();
         var query = FilterTags(FilterKeyword(db.Endpoints.AsNoTracking(), keyword), tags);
+        if (group is not null) query = query.Where(e => (e.Tag ?? "") == group.Trim());
         if (projectId is not null) query = query.Where(e => e.ProjectId == projectId);
         if (userId is not null) query = query.Where(e => db.UserProjects.Any(p => p.ProjectId == e.ProjectId && p.UserId == userId));
         // Apply project permissions before Take, and avoid loading request/response JSON for summaries.
@@ -77,7 +78,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         return rows.Select(row => row.Endpoint).ToList();
     }
 
-    public EndpointDetail Create(string projectId, EndpointDetail input)
+    public EndpointDetail Create(string projectId, EndpointDetail input, string? changeNote = null, string? changedBy = null)
     {
         using var db = factory.CreateDbContext();
         using var transaction = db.Database.BeginTransaction();
@@ -86,7 +87,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         var now = Clock.NowIso();
         var endpoint = BuildForWrite(IdGen.NewId(), projectId, input, 1, now, now);
         db.Endpoints.Add(endpoint);
-        AddRevision(db, endpoint);
+        AddRevision(db, endpoint, changeNote, changedBy);
         try { db.SaveChanges(); }
         catch (DbUpdateException error) when (PersistenceErrors.IsUniqueViolation(error))
         {
@@ -96,7 +97,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         return endpoint;
     }
 
-    public UpdateResult Update(string id, EndpointDetail input)
+    public UpdateResult Update(string id, EndpointDetail input, string? changeNote = null, string? changedBy = null)
     {
         using var db = factory.CreateDbContext();
         using var transaction = db.Database.BeginTransaction();
@@ -107,7 +108,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         var updated = BuildForWrite(id, current.ProjectId, input, current.Version + 1, current.CreatedAt, Clock.NowIso());
         updated.Tags = input.Tags ?? current.Tags;
         db.Entry(current).CurrentValues.SetValues(updated);
-        AddRevision(db, updated);
+        AddRevision(db, updated, changeNote, changedBy);
         try { db.SaveChanges(); }
         catch (DbUpdateConcurrencyException)
         {
@@ -139,7 +140,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
                 var snapshot = JsonDefaults.Deserialize<EndpointDetail>(r.SnapshotJson);
                 return new RevisionInfo
                 {
-                    Id = r.Id, Version = r.Version, CreatedAt = r.CreatedAt,
+                    Id = r.Id, Version = r.Version, CreatedAt = r.CreatedAt, ChangeNote = r.ChangeNote, ChangedBy = r.ChangedBy,
                     Name = snapshot?.Name, Method = snapshot?.Method, Path = snapshot?.Path,
                 };
             }).ToList();
@@ -152,7 +153,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
             .Where(r => r.EndpointId == endpointId && r.Id == revisionId).Select(r => r.SnapshotJson).SingleOrDefault());
     }
 
-    public UpdateResult RestoreRevision(string endpointId, long revisionId)
+    public UpdateResult RestoreRevision(string endpointId, long revisionId, string? changedBy = null)
     {
         var snapshot = GetRevision(endpointId, revisionId);
         var current = Get(endpointId);
@@ -161,11 +162,11 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         snapshot.ProjectId = current.ProjectId;
         snapshot.Version = current.Version;
         snapshot.Tags ??= [];
-        return Update(endpointId, snapshot);
+        return Update(endpointId, snapshot, changedBy: changedBy);
     }
 
     /// <summary>Merge/replace imports and all revision snapshots commit in one transaction.</summary>
-    public ImportResult Import(string projectId, IReadOnlyList<EndpointDetail> items, bool replace)
+    public ImportResult Import(string projectId, IReadOnlyList<EndpointDetail> items, bool replace, string? changedBy = null)
     {
         using var db = factory.CreateDbContext();
         using var transaction = db.Database.BeginTransaction();
@@ -180,7 +181,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
             endpoint.Tags = item.Tags ?? existing?.Tags ?? [];
             if (existing is null) { db.Endpoints.Add(endpoint); created++; }
             else { db.Entry(existing).CurrentValues.SetValues(endpoint); updated++; }
-            AddRevision(db, endpoint);
+            AddRevision(db, endpoint, changeNote: null, changedBy);
             db.SaveChanges();
             db.ChangeTracker.Clear();
         }
@@ -191,10 +192,13 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
     private static bool DuplicateExists(PostClientDbContext db, string projectId, string method, string path, string? excludeId) =>
         db.Endpoints.Any(e => e.ProjectId == projectId && e.Method == method && e.Path == path && e.Id != (excludeId ?? ""));
 
-    private static void AddRevision(PostClientDbContext db, EndpointDetail endpoint) => db.EndpointRevisions.Add(new EndpointRevision
-    {
-        EndpointId = endpoint.Id, Version = endpoint.Version, SnapshotJson = JsonDefaults.Serialize(endpoint), CreatedAt = endpoint.UpdatedAt,
-    });
+    private static void AddRevision(PostClientDbContext db, EndpointDetail endpoint, string? changeNote, string? changedBy) =>
+        db.EndpointRevisions.Add(new EndpointRevision
+        {
+            EndpointId = endpoint.Id, Version = endpoint.Version, SnapshotJson = JsonDefaults.Serialize(endpoint),
+            CreatedAt = endpoint.UpdatedAt, ChangedBy = changedBy,
+            ChangeNote = string.IsNullOrWhiteSpace(changeNote) ? null : changeNote.Trim(),
+        });
 
     private static IOrderedQueryable<EndpointDetail> Order(IQueryable<EndpointDetail> query) =>
         query.OrderBy(e => EF.Functions.Collate(e.Tag ?? "", "NOCASE")).ThenBy(e => e.SortOrder).ThenBy(e => e.Path).ThenBy(e => e.Method);
