@@ -81,6 +81,12 @@ JWT 配置示例（签名密钥建议通过环境变量设置，真实值不要�
 
 ---
 
+## 项目权限
+
+管理员在「账户管理」中按项目勾选权限。「查看和调试」允许浏览接口详情、查看历史、导出文档和在线调试。「编辑接口」还允许新建、修改、删除、导入和恢复历史版本。项目设置和账户管理由管理员操作。HTTP API 与 MCP 使用同一套项目权限。
+
+升级后，普通账户已有的项目权限会保留为「查看和调试」。管理员可以按需补勾「编辑接口」。接口列表打开详情页，有编辑权限的用户可点「编辑接口」进入编辑页。
+
 ## 数据库与 EF Core 迁移
 
 实体映射集中在 `src/PostClient.Data/PostClientDbContext.cs`，结构变更记录在 `src/PostClient.Data/Migrations`。项目、接口、历史版本、账户和项目授权的查询与写入均通过 EF Core；每次仓储操作创建独立上下文，HTTP 和 stdio MCP 可同时访问同一数据库。
@@ -111,17 +117,19 @@ dotnet ef database update --project ../PostClient.Data --startup-project . -- --
 ### 项目与接口
 
 - 每个项目有名称、唯一标识 `key`（`^[a-z0-9][a-z0-9_-]{0,31}$`）、可选 Base URL、描述。
-- 接口包含：方法、路径（`{id}` 自动识别为 Path 参数）、分组、状态、摘要、Markdown 描述、认证（none / bearer / basic）、请求头、Path/Query 参数、请求体（none / json / urlencoded / multipart / raw）、响应列表。
+- 接口包含：方法、路径（`{id}` 自动识别为 Path 参数）、分组、多个标签、状态、摘要、Markdown 描述、认证（none / bearer / basic）、请求头、Path/Query 参数、请求体（none / json / urlencoded / multipart / raw）、响应列表。
+- 分组用于组织接口，标签可跨分组用于筛选。每个接口最多 20 个标签，每个标签最多 50 个字符。
 - JSON 请求体/响应支持两种编辑方式：直接改字段表，或填写示例 JSON 后「从示例生成字段」自动推断类型与层级（重新生成时保留已有字段说明与必填标记）。
 - 每次保存生成一个版本快照，可查看与恢复历史版本；保存使用乐观锁，遇到他人修改返回 409 并提示加载最新版本。
 
 ### 从 cURL 导入
 
-项目页点「从 cURL 导入」，粘贴浏览器 Copy as cURL（bash / cmd）或 PowerShell 续行格式的命令，解析为方法、路径、Query、请求头、认证与请求体（JSON 自动推断字段表），确认名称/分组后保存。无法识别的参数会以 warning 提示，不会被静默丢弃。
+项目页点「从 cURL 导入」，粘贴浏览器 Copy as cURL（bash / cmd）或 PowerShell 续行格式的命令，解析为方法、路径、Query、请求头、认证与请求体（JSON 自动推断字段表），确认名称、分组和标签后保存。无法识别的参数会以 warning 提示，不会被静默丢弃。
 
 ### Markdown 文档与导出
 
 - 单接口文档、项目文档均可实时预览，可勾选「脱敏敏感请求头」（`Authorization` / `Cookie` 等）。
+- 「文档与导出」可按标签筛选预览和下载。选中多个标签时，只包含同时具有这些标签的接口。
 - 下载格式：
   - `.md`：`{projectKey}-api.md` 单文件文档（目录 + 分组 + 接口详情 + cURL 示例）
   - `.zip`：`{projectKey}-docs.zip` 文档包（`index.md` + 分组目录 + 每个接口一个 `METHOD-NAME.md`）
@@ -130,7 +138,7 @@ dotnet ef database update --project ../PostClient.Data --startup-project . -- --
 
 ### 在线调试
 
-接口编辑页「在线调试」标签页：按接口定义自动带出 Path / Query / Header / 请求体 / 认证，修改 Base URL 后即可发送。默认突出「浏览器发送」，直接使用使用者本机的网络、VPN 和 DNS；可切换「服务器发送」，使用后端服务器的网络环境代发。两种方式均限制 `http`/`https`、默认超时 30s、响应体超过 2MB 截断并标记。不支持页面内发送 multipart 文件表单（可复制 cURL 在终端执行）。
+接口详情页「在线调试」标签页：按接口定义自动带出 Path / Query / Header / 请求体 / 认证，修改 Base URL 后即可发送。默认突出「浏览器发送」，直接使用使用者本机的网络、VPN 和 DNS；可切换「服务器发送」，使用后端服务器的网络环境代发。两种方式均限制 `http`/`https`、默认超时 30s、响应体超过 2MB 截断并标记。不支持页面内发送 multipart 文件表单（可复制 cURL 在终端执行）。
 
 浏览器发送要求目标接口允许本站跨域（CORS）访问；HTTPS 页面访问 HTTP 接口、证书错误或浏览器本地网络访问策略也可能拦截请求。默认不携带 Cookie，可勾选「携带目标站点 Cookie」，但仍受浏览器 Cookie 策略限制，目标接口也须明确允许本站来源和携带凭据。Cookie、Host、Origin 等受限请求头无法手动填写发送；响应头仅显示浏览器允许读取的部分。调试使用接口配置的认证信息，不会自动携带 PostClient 的登录令牌；浏览器发送失败时不会自动改由服务器重发。
 
@@ -179,6 +187,8 @@ dotnet ef database update --project ../PostClient.Data --startup-project . -- --
 
 stdio 模式需要连接与登录服务相同的数据库（以及相同的 `Auth__JwtSigningKey`，如果显式配置过），会校验 `POSTCLIENT_MCP_TOKEN` 并遵守账户项目权限；未提供有效 JWT 时拒绝启动。日志写到 stderr（Warning 及以上），stdout 只用于 MCP 协议帧。建议先用 `dotnet publish src/PostClient.Api -c Release -o publish` 再指向 `publish\PostClient.Api.dll`。
 
+MCP 中 `tag` 是原有的分组字段，`tags` 是标签数组。`list_endpoints`、`search_endpoints` 和 `get_project_doc` 可传 `tags` 筛选。`search_endpoints` 可以只传标签。创建时可传 `tags`，更新时通过 `endpoint.tags` 设置标签，传 `[]` 清除。
+
 `create_endpoint` 的 `curl` 用法示例：传入一段 `curl 'https://api.example.com/api/v1/items' -H 'Content-Type: application/json' -d '{"sku":"A1","qty":2}'`，即可解析并保存为接口（方法、路径、字段表、示例一并生成）。
 
 ---
@@ -196,18 +206,20 @@ stdio 模式需要连接与登录服务相同的数据库（以及相同的 `Aut
 | `PUT/DELETE /api/users/{id}` | 管理员编辑/删除账户；编辑字段为 `username, password, role, enabled, projectIds`，密码留空保留原密码 |
 | `GET /api/projects` | 项目列表（含接口数量） |
 | `POST /api/projects` · `GET/PUT/DELETE /api/projects/{id}` | 项目增删改查（重名 409） |
-| `GET /api/projects/{id}/endpoints` | 接口列表，支持 `keyword`、`tag`、`method`、`page`、`pageSize` |
+| `GET /api/projects/{id}/endpoints` | 接口列表，支持 `keyword`、`tag`（分组）、`tags`、`method`、`page`、`pageSize` |
 | `POST /api/projects/{id}/endpoints` | 新建接口（同项目内方法+路径重复 409） |
 | `GET/PUT/DELETE /api/endpoints/{id}` | 接口详情 / 更新（必须带 `version`，过期 409 返回 `current`）/ 删除 |
 | `GET /api/endpoints/{id}/doc?mask=true` | 单接口 Markdown |
 | `GET /api/endpoints/{id}/curl?mask=true` | 单接口 cURL 示例 |
 | `GET /api/endpoints/{id}/revisions` · `GET /revisions/{revId}` · `POST /revisions/{revId}/restore` | 历史版本查看与恢复 |
-| `GET /api/projects/{id}/doc?mask=` | 项目 Markdown |
-| `GET /api/projects/{id}/export?format=md\|zip\|jsonl&mask=` | 导出下载 |
+| `GET /api/projects/{id}/doc?mask=` | 项目 Markdown，可传 `tags` 筛选 |
+| `GET /api/projects/{id}/export?format=md\|zip\|jsonl&mask=` | 导出下载，可传 `tags` 筛选 |
 | `POST /api/projects/{id}/import?mode=merge\|replace` | 导入 JSONL（纯文本请求体，上限 10MB） |
 | `POST /api/curl/parse` | 解析 cURL `{ "curl": "..." }`（上限 256KB） |
 | `POST /api/http/send` | 代理发包 `{ method, url, headers, body, timeoutMs }` |
 | `/mcp` | MCP HTTP 端点 |
+
+HTTP 筛选多个标签时重复传参，例如 `?tags=订单&tags=已上线`。
 
 业务错误返回 `{ "error": "..." }`；未登录/令牌失效返回 401，无权限返回 403，登录尝试过于频繁返回 429。其他状态码包括 400/404/409/413/500。
 

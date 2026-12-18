@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { createEndpoint, errMsg, parseCurl } from '../api'
 import type { CurlParseResult, EndpointDetail } from '../types'
 
-const props = defineProps<{ modelValue: boolean; projectId: string; tagSuggestions?: string[] }>()
+const props = defineProps<{ modelValue: boolean; projectId: string; groupSuggestions?: string[]; tagSuggestions?: string[] }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'saved', ep: EndpointDetail): void }>()
 
 const SAMPLE = `curl 'https://api.example.com/api/v1/login?debug=true' \\
@@ -19,6 +19,7 @@ const error = ref('')
 const result = ref<CurlParseResult | null>(null)
 const name = ref('')
 const tag = ref('')
+const tags = ref<string[]>([])
 const summary = ref('')
 
 watch(
@@ -30,6 +31,7 @@ watch(
       error.value = ''
       name.value = ''
       tag.value = ''
+      tags.value = []
       summary.value = ''
     }
   },
@@ -90,6 +92,7 @@ async function save() {
       method: r.method,
       path: r.path,
       tag: tag.value?.trim() || undefined,
+      tags: tags.value,
       summary: summary.value.trim() || undefined,
       status: 'active',
       sortOrder: 0,
@@ -170,7 +173,14 @@ function close() {
             <div class="form-item span-1">
               <label class="form-label">分组</label>
               <el-select v-model="tag" filterable allow-create default-first-option clearable placeholder="选择或输入分组" style="width: 100%">
-                <el-option v-for="t in tagSuggestions || []" :key="t" :label="t" :value="t" />
+                <el-option v-for="t in groupSuggestions || []" :key="t" :label="t" :value="t" />
+              </el-select>
+            </div>
+            <div class="form-item span-3">
+              <label class="form-label">标签</label>
+              <el-select v-model="tags" multiple filterable allow-create default-first-option clearable
+                :multiple-limit="20" aria-label="接口标签" placeholder="选择标签，或输入新标签后按回车" style="width: 100%">
+                <el-option v-for="label in tagSuggestions || []" :key="label" :label="label" :value="label" />
               </el-select>
             </div>
             <div class="form-item span-3">

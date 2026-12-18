@@ -29,10 +29,18 @@ public sealed class AccessControl(IHttpContextAccessor context, UserRepository u
         return user is { Enabled: true } && user.TokenVersion == principal.FindFirstValue("token_version") ? user : null;
     }
 
-    public bool CanAccess(string projectId)
+    public bool CanAccess(string projectId) => CanAccess(Current, projectId);
+    public string? GetEndpointEditDenial(string projectId) => GetProjectDenial(Current, projectId, mutation: true);
+
+    internal static bool CanAccess(UserAccount? user, string projectId) =>
+        user is not null && (user.Role == "admin" || user.ProjectIds.Contains(projectId, StringComparer.Ordinal));
+
+    internal static string? GetProjectDenial(UserAccount? user, string projectId, bool mutation)
     {
-        var user = Current;
-        return user is not null && (user.Role == "admin" || user.ProjectIds.Contains(projectId, StringComparer.Ordinal));
+        if (!CanAccess(user, projectId)) return "无权访问此项目";
+        if (mutation && user!.Role != "admin" && !user.EditableProjectIds.Contains(projectId, StringComparer.Ordinal))
+            return "没有此项目的接口编辑权限";
+        return null;
     }
 }
 
@@ -104,29 +112,34 @@ public sealed class AccessMiddleware(RequestDelegate next)
             await Reject(ctx, 403, "只有管理员可以管理账户");
             return;
         }
+        var mutation = ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS");
         if (path.StartsWithSegments("/api/projects"))
         {
             // Route values cover project detail, endpoint listing, export and import.
             var id = ctx.Request.RouteValues["projectId"]?.ToString() ?? ctx.Request.RouteValues["id"]?.ToString();
             var route = (ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText?.TrimEnd('/');
-            var projectMutation = ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") &&
-                route is "/api/projects" or "/api/projects/{id}";
-            if ((projectMutation && user.Role != "admin") || (id is not null && !access.CanAccess(id)))
+            var projectMutation = mutation && (route is "/api/projects" or "/api/projects/{id}");
+            if (projectMutation && user.Role != "admin")
             {
-                await Reject(ctx, 403, projectMutation ? "只有管理员可以管理项目" : "无权访问此项目");
+                await Reject(ctx, 403, "只有管理员可以管理项目");
                 return;
             }
+            if (id is not null && !await AuthorizeProject(ctx, user, id, mutation)) return;
         }
         if (path.StartsWithSegments("/api/endpoints"))
         {
             var id = ctx.Request.RouteValues["id"]?.ToString();
-            if (id is not null && endpoints.Get(id) is { } endpoint && !access.CanAccess(endpoint.ProjectId))
-            {
-                await Reject(ctx, 403, "无权访问此接口所属项目");
-                return;
-            }
+            if (id is not null && endpoints.Get(id) is { } endpoint &&
+                !await AuthorizeProject(ctx, user, endpoint.ProjectId, mutation)) return;
         }
         await next(ctx);
+    }
+
+    private static async Task<bool> AuthorizeProject(HttpContext ctx, UserAccount user, string projectId, bool mutation)
+    {
+        if (AccessControl.GetProjectDenial(user, projectId, mutation) is not { } error) return true;
+        await Reject(ctx, 403, error);
+        return false;
     }
 
     private static async Task Reject(HttpContext ctx, int status, string error)

@@ -75,13 +75,14 @@ public sealed class DataTests
         var endpoints = new EndpointRepository(db);
         var migrated = endpoints.Get("legacy-endpoint")!;
         Assert.Equal(3, migrated.Version);
+        Assert.Empty(migrated.Tags!);
         Assert.Equal(JsonDefaults.Serialize(endpoint.Request), JsonDefaults.Serialize(migrated.Request));
         Assert.Equal(JsonDefaults.Serialize(endpoint.Responses), JsonDefaults.Serialize(migrated.Responses));
         Assert.Equal(snapshot, JsonDefaults.Serialize(endpoints.GetRevision(endpoint.Id, 100)));
         Assert.Equal(100, Assert.Single(endpoints.ListRevisions(endpoint.Id)).Id);
         Assert.True(endpoints.ListRevisions(endpoints.Create("legacy-project", Endpoint("/new")).Id)[0].Id > 100);
         using var context = db.CreateDbContext();
-        Assert.Single(context.Database.GetAppliedMigrations());
+        Assert.Equal(3, context.Database.GetAppliedMigrations().Count());
         Assert.Empty(context.Database.GetPendingMigrations());
         Assert.False(context.Database.HasPendingModelChanges());
         context.Database.OpenConnection();
@@ -99,6 +100,7 @@ public sealed class DataTests
             Assert.Equal("existing-hash", user.PasswordHash);
             Assert.Equal("existing-version", user.TokenVersion);
             Assert.Equal(["legacy-project"], user.ProjectIds);
+            Assert.Empty(user.EditableProjectIds);
             Assert.Equal("existing-signing-key", users.GetOrCreateSigningKey("replacement-must-not-be-used"));
         }
         else Assert.Empty(context.Users);

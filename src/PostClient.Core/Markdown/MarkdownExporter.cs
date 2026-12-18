@@ -13,6 +13,9 @@ public sealed class MarkdownOptions
 /// <summary>把接口定义渲染为 Markdown 风格的接口文档。</summary>
 public static class MarkdownExporter
 {
+    private static string EscapeLabel(string label) => string.Concat(label.Select(c =>
+        c <= 127 && (char.IsPunctuation(c) || char.IsSymbol(c)) ? "\\" + c : c.ToString()));
+
     public static string Endpoint(Project? project, EndpointDetail ep, int headingLevel = 2, MarkdownOptions? options = null)
     {
         options ??= new MarkdownOptions();
@@ -29,6 +32,7 @@ public static class MarkdownExporter
 
         var meta = new List<string>();
         if (!string.IsNullOrWhiteSpace(ep.Tag)) meta.Add($"分组：{ep.Tag}");
+        if (ep.Tags is { Count: > 0 }) meta.Add($"标签：{string.Join("、", ep.Tags.Select(EscapeLabel))}");
         if (ep.Status == "deprecated") meta.Add("状态：已废弃");
         else if (ep.Status == "draft") meta.Add("状态：草稿");
         if (meta.Count > 0)

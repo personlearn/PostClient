@@ -12,6 +12,12 @@ public static class EndpointRules
 
     private static readonly Regex PathParamRx = new(@"\{([^{}/]+)\}", RegexOptions.Compiled);
 
+    public const int MaxTags = 20;
+
+    public static List<string> NormalizeTags(IEnumerable<string>? tags) => tags?
+        .Where(tag => !string.IsNullOrWhiteSpace(tag)).Select(tag => tag.Trim())
+        .Distinct(StringComparer.Ordinal).ToList() ?? [];
+
     public static bool IsValidMethod(string? method) =>
         !string.IsNullOrWhiteSpace(method) && Methods.Contains(method.Trim().ToUpperInvariant());
 
@@ -53,6 +59,13 @@ public static class EndpointRules
 
         ep.Tag = TrimOrNull(ep.Tag);
         if (ep.Tag is { Length: > 100 }) return "分组名称不能超过 100 个字符";
+        if (ep.Tags is not null)
+        {
+            ep.Tags = NormalizeTags(ep.Tags);
+            if (ep.Tags.Count > MaxTags) return "每个接口最多可添加 20 个标签";
+            if (ep.Tags.Any(tag => tag.Length > 50 || tag.Any(char.IsControl)))
+                return "标签不能超过 50 个字符或包含控制字符";
+        }
         ep.Summary = TrimOrNull(ep.Summary);
         ep.Description = TrimOrNull(ep.Description);
         ep.Status = string.IsNullOrWhiteSpace(ep.Status) ? "active" : ep.Status.Trim().ToLowerInvariant();

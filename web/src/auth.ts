@@ -28,6 +28,7 @@ export interface SaveUserInput {
   role: 'admin' | 'user'
   enabled: boolean
   projectIds: string[]
+  editableProjectIds: string[]
 }
 export const listUsers = () => http.get<UserAccount[]>('/users').then(r => r.data)
 export const saveUser = (id: string | null, input: SaveUserInput) => id

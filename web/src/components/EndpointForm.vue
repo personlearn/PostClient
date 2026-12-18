@@ -5,7 +5,7 @@ import ParamTable from './ParamTable.vue'
 import BodyEditor from './BodyEditor.vue'
 import ResponseEditor from './ResponseEditor.vue'
 
-const props = defineProps<{ model: EndpointDetail; tagSuggestions?: string[] }>()
+const props = defineProps<{ model: EndpointDetail; groupSuggestions?: string[]; tagSuggestions?: string[] }>()
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const STATUS_OPTIONS = [
@@ -32,6 +32,7 @@ watch(
     if (!r.body) r.body = { type: 'none' }
     if (!r.auth) r.auth = { type: 'none' }
     if (!Array.isArray(m.responses)) m.responses = []
+    if (!Array.isArray(m.tags)) m.tags = []
   },
   { immediate: true },
 )
@@ -108,7 +109,7 @@ const authType = computed({
             placeholder="选择或输入分组"
             style="width: 100%"
           >
-            <el-option v-for="t in tagSuggestions || []" :key="t" :label="t" :value="t" />
+            <el-option v-for="t in groupSuggestions || []" :key="t" :label="t" :value="t" />
           </el-select>
         </div>
         <div class="form-item">
@@ -121,6 +122,13 @@ const authType = computed({
           <label class="form-label">排序值</label>
           <el-input-number v-model="model.sortOrder" :min="0" :max="99999" controls-position="right" style="width: 100%" />
           <div class="field-hint">越小越靠前</div>
+        </div>
+        <div class="form-item span-3">
+          <label class="form-label">标签</label>
+          <el-select v-model="model.tags" multiple filterable allow-create default-first-option clearable
+            :multiple-limit="20" aria-label="接口标签" placeholder="选择标签，或输入新标签后按回车" style="width: 100%">
+            <el-option v-for="label in tagSuggestions || []" :key="label" :label="label" :value="label" />
+          </el-select>
         </div>
         <div class="form-item span-3">
           <label class="form-label">摘要</label>

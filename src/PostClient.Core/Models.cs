@@ -49,7 +49,9 @@ public class EndpointSummary
     public string Name { get; set; } = "";
     public string Method { get; set; } = "GET";
     public string Path { get; set; } = "/";
+    // The singular tag is the existing group field in the API.
     public string? Tag { get; set; }
+    public List<string>? Tags { get; set; }
     public string? Summary { get; set; }
     public string Status { get; set; } = "active";
     public int SortOrder { get; set; }

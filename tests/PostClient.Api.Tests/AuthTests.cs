@@ -146,7 +146,7 @@ public sealed class AuthTests
         Assert.Equal(HttpStatusCode.Forbidden, (await user.PostAsJsonAsync($"/api/endpoints/{endpointId}/revisions/1/restore", new { })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await user.PostAsync($"/api/projects/{deniedId}/import", new StringContent(""))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await user.PostAsJsonAsync($"/api/projects/{deniedId}/endpoints", new { name = "x", method = "GET", path = "/x" })).StatusCode);
-        Assert.Equal(HttpStatusCode.Created, (await user.PostAsJsonAsync($"/api/projects/{allowedId}/endpoints", new { name = "visible", method = "GET", path = "/visible" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await user.PostAsJsonAsync($"/api/projects/{allowedId}/endpoints", new { name = "visible", method = "GET", path = "/visible" })).StatusCode);
         Assert.Equal(2, (await admin.GetFromJsonAsync<JsonElement>("/api/projects")).GetArrayLength());
     }
 
@@ -254,6 +254,120 @@ public sealed class AuthTests
     }
 
     [Fact]
+    public async Task TagsRoundTripAcrossMcpAndHttpAndFilterDocumentsIndependentlyFromGroups()
+    {
+        using var app = new AuthApp();
+        var (admin, _, _) = await Login(app);
+        var project = await CreateProject(admin, "tagged");
+        var projectPath = $"/api/projects/{project.GetProperty("id").GetString()}";
+        await InitializeMcp(admin);
+        var created = await Tool(admin, "create_endpoint", new
+        {
+            projectKey = "tagged", tag = "group-one", tags = new[] { " shared ", "ready", "shared", " " },
+            endpoint = new { name = "Included example", method = "GET", path = "/included" },
+        });
+        var item = created.GetProperty("endpoint");
+        var endpointPath = $"/api/endpoints/{item.GetProperty("id").GetString()}";
+        Assert.Equal("group-one", item.GetProperty("tag").GetString());
+        Assert.Equal(new[] { "shared", "ready" }, item.GetProperty("tags").Deserialize<string[]>());
+        Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync(projectPath + "/endpoints", new
+        {
+            name = "Excluded example", method = "GET", path = "/excluded", tag = "ready", tags = new[] { "shared" },
+        })).StatusCode);
+        var filtered = await admin.GetFromJsonAsync<JsonElement>(projectPath + "/endpoints?tags=shared&tags=ready&page=1&pageSize=1");
+        Assert.Equal(1, filtered.GetProperty("total").GetInt32());
+        Assert.Equal(item.GetProperty("id").GetString(), filtered.GetProperty("items")[0].GetProperty("id").GetString());
+        var listed = await Tool(admin, "list_endpoints", new { projectKey = "tagged", tag = "group-one", tags = new[] { "ready" } });
+        Assert.Equal(1, listed.GetProperty("total").GetInt32());
+        var searched = await Tool(admin, "search_endpoints", new { tags = new[] { "ready" } });
+        Assert.Equal(1, searched.GetProperty("total").GetInt32());
+        var keyword = await Tool(admin, "search_endpoints", new { keyword = "shared" });
+        Assert.Equal(2, keyword.GetProperty("total").GetInt32());
+        var markdown = await admin.GetStringAsync(projectPath + "/doc?tags=ready");
+        Assert.Contains("Included example", markdown);
+        Assert.Contains("标签：shared、ready", markdown);
+        Assert.DoesNotContain("Excluded example", markdown);
+        var exported = await admin.GetStringAsync(projectPath + "/export?format=jsonl&tags=ready");
+        Assert.Equal("/included", JsonSerializer.Deserialize<JsonElement>(exported).GetProperty("endpoint").GetProperty("path").GetString());
+        var mcpDoc = await Rpc(admin, "tools/call", new
+        {
+            name = "get_project_doc", arguments = new { projectKey = "tagged", tags = new[] { "ready" } },
+        });
+        Assert.Equal(markdown, mcpDoc.GetProperty("content")[0].GetProperty("text").GetString());
+
+        var revisions = await admin.GetFromJsonAsync<JsonElement>(endpointPath + "/revisions");
+        var revisionId = revisions[0].GetProperty("id").GetInt64();
+        var legacyUpdate = await admin.PutAsJsonAsync(endpointPath, new { name = "Updated", method = "GET", path = "/included", version = 1 });
+        Assert.Equal(HttpStatusCode.OK, legacyUpdate.StatusCode);
+        var updated = await legacyUpdate.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, updated.GetProperty("tags").GetArrayLength());
+        var cleared = await Tool(admin, "update_endpoint", new
+        {
+            endpoint = new { id = item.GetProperty("id").GetString(), name = "Updated", method = "GET", path = "/included", version = 2, tags = Array.Empty<string>() },
+        });
+        Assert.Empty(cleared.GetProperty("endpoint").GetProperty("tags").EnumerateArray());
+        var restore = await admin.PostAsJsonAsync($"{endpointPath}/revisions/{revisionId}/restore", new { });
+        Assert.Equal(HttpStatusCode.OK, restore.StatusCode);
+        Assert.Equal(2, (await restore.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("tags").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task OnlyExplicitPerProjectEditGrantsAllowEndpointMutations()
+    {
+        using var app = new AuthApp();
+        var (admin, _, _) = await Login(app);
+        var readOnly = (await CreateProject(admin, "reader")).GetProperty("id").GetString()!;
+        var writable = (await CreateProject(admin, "writer")).GetProperty("id").GetString()!;
+        var invalid = await admin.PostAsJsonAsync("/api/users", new
+        {
+            username = "invalid", password = "test-password", role = "user", enabled = true,
+            projectIds = new[] { readOnly }, editableProjectIds = new[] { writable },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        var grant = await admin.PostAsJsonAsync("/api/users", new
+        {
+            username = "mixed", password = "test-password", role = "user", enabled = true,
+            projectIds = new[] { readOnly, writable }, editableProjectIds = new[] { writable },
+        });
+        Assert.Equal(HttpStatusCode.Created, grant.StatusCode);
+        var (user, account, _) = await Login(app, "mixed", "test-password");
+        Assert.Equal(writable, Assert.Single(account.GetProperty("editableProjectIds").EnumerateArray()).GetString());
+        Assert.Equal(HttpStatusCode.Forbidden, (await user.DeleteAsync($"/api/projects/{writable}")).StatusCode);
+
+        var endpointInput = new { name = "example", method = "GET", path = "/example" };
+        foreach (var (projectId, writer) in new[] { (readOnly, false), (writable, true) })
+        {
+            var projectPath = $"/api/projects/{projectId}";
+            var create = await (writer ? user : admin).PostAsJsonAsync($"{projectPath}/endpoints", endpointInput);
+            Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+            var endpoint = await create.Content.ReadFromJsonAsync<JsonElement>();
+            var endpointPath = $"/api/endpoints/{endpoint.GetProperty("id").GetString()}";
+            Assert.Equal(HttpStatusCode.OK, (await user.GetAsync(endpointPath)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await user.GetAsync(endpointPath + "/doc")).StatusCode);
+            var revisions = await user.GetFromJsonAsync<JsonElement>(endpointPath + "/revisions");
+            var revisionId = Assert.Single(revisions.EnumerateArray()).GetProperty("id").GetInt64();
+            var expected = writer ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
+            Assert.Equal(expected, (await user.PutAsJsonAsync(endpointPath, endpoint)).StatusCode);
+            Assert.Equal(expected, (await user.PostAsJsonAsync($"{endpointPath}/revisions/{revisionId}/restore", new { })).StatusCode);
+            Assert.Equal(expected, (await user.PostAsync(projectPath + "/import", new StringContent(JsonSerializer.Serialize(endpointInput)))).StatusCode);
+            Assert.Equal(writer ? HttpStatusCode.NoContent : HttpStatusCode.Forbidden, (await user.DeleteAsync(endpointPath)).StatusCode);
+        }
+        // The debug endpoint still authorizes readers, even when its own input validation fails.
+        Assert.Equal(HttpStatusCode.BadRequest, (await user.PostAsJsonAsync("/api/http/send", new { url = "invalid" })).StatusCode);
+        var userId = account.GetProperty("id").GetString();
+        var revoke = await admin.PutAsJsonAsync($"/api/users/{userId}", new
+        {
+            username = "mixed", role = "user", enabled = true,
+            projectIds = new[] { readOnly, writable }, editableProjectIds = Array.Empty<string>(),
+        });
+        Assert.Equal(HttpStatusCode.OK, revoke.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await user.GetAsync("/api/auth/me")).StatusCode);
+        var (reader, _, _) = await Login(app, "mixed", "test-password");
+        Assert.Equal(HttpStatusCode.OK, (await reader.GetAsync($"/api/projects/{writable}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await reader.PostAsJsonAsync($"/api/projects/{writable}/endpoints", endpointInput)).StatusCode);
+    }
+
+    [Fact]
     public async Task McpToolsEnforceProjectScopeForQueriesSearchDocumentsAndMutations()
     {
         using var app = new AuthApp();
@@ -292,6 +406,16 @@ public sealed class AuthTests
         {
             var error = await Tool(limited, name, args);
             Assert.Contains("无权", error.GetProperty("error").GetString());
+        }
+        foreach (var (name, args) in new (string, object)[]
+        {
+            ("create_endpoint", new { projectKey = "allowed", endpoint = new { name = "x", method = "GET", path = "/x" } }),
+            ("update_endpoint", new { endpoint = allowedEndpoint }),
+            ("delete_endpoint", new { id = allowedEndpointId, confirm = true }),
+        })
+        {
+            var error = await Tool(limited, name, args);
+            Assert.Contains("接口编辑权限", error.GetProperty("error").GetString());
         }
         await InitializeMcp(admin);
         Assert.Equal(2, (await Tool(admin, "list_projects", new { })).GetArrayLength());

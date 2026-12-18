@@ -14,6 +14,7 @@ public sealed class UserProject
 {
     public string UserId { get; set; } = "";
     public string ProjectId { get; set; } = "";
+    public bool CanEdit { get; set; }
 }
 
 public sealed class EndpointRevision
@@ -50,9 +51,11 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
         users.Property(u => u.Username).UseCollation("NOCASE");
         users.Property(u => u.Enabled).HasDefaultValue(true);
         users.Ignore(u => u.ProjectIds);
+        users.Ignore(u => u.EditableProjectIds);
 
         var assignments = model.Entity<UserProject>();
         assignments.ToTable("user_projects");
+        assignments.Property(p => p.CanEdit).HasDefaultValue(false);
         assignments.HasKey(p => new { p.UserId, p.ProjectId });
         assignments.HasOne<UserAccount>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Cascade);
         assignments.HasOne<Project>().WithMany().HasForeignKey(p => p.ProjectId).OnDelete(DeleteBehavior.Cascade);
@@ -73,6 +76,7 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
         endpoints.Property(e => e.SortOrder).HasDefaultValue(0);
         endpoints.Ignore(e => e.ProjectKey);
         endpoints.Ignore(e => e.ProjectName);
+        endpoints.PrimitiveCollection(e => e.Tags).IsRequired().HasDefaultValueSql("'[]'");
         endpoints.Property(e => e.Request).HasColumnName("request_json")
             .HasConversion(value => JsonDefaults.Serialize(value), value => JsonDefaults.Deserialize<RequestDef>(value) ?? new RequestDef())
             .Metadata.SetValueComparer(new ValueComparer<RequestDef>(

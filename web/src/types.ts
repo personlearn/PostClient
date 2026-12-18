@@ -56,7 +56,8 @@ export interface EndpointSummary {
   name: string
   method: string
   path: string
-  tag?: string
+  tag?: string // legacy API name for the group
+  tags?: string[]
   summary?: string
   status: string
   sortOrder: number

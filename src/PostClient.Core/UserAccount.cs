@@ -10,6 +10,7 @@ public sealed class UserAccount
     public bool Enabled { get; set; } = true;
     public string CreatedAt { get; set; } = "";
     public List<string> ProjectIds { get; set; } = [];
+    public List<string> EditableProjectIds { get; set; } = [];
     [JsonIgnore] public string PasswordHash { get; set; } = "";
     [JsonIgnore] public string TokenVersion { get; set; } = "";
 }

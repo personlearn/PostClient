@@ -40,14 +40,15 @@ public sealed class PostClientTools
         return JsonDefaults.Serialize(list);
     }
 
-    [McpServerTool(Name = "list_endpoints"), Description("按项目列出接口摘要（id、请求方法、路径、名称、分组、摘要、状态、version 版本号）。支持关键字、分组、请求方法筛选和分页。修改接口前先调用本工具或 get_endpoint 拿到最新 version。")]
+    [McpServerTool(Name = "list_endpoints"), Description("按项目列出接口摘要（id、请求方法、路径、名称、分组、标签、摘要、状态、version 版本号）。支持关键字、分组、标签、请求方法筛选和分页。修改接口前先调用本工具或 get_endpoint 拿到最新 version。")]
     public string ListEndpoints(
         [Description("项目标识（项目 key，可通过 list_projects 获取）")] string projectKey,
         [Description("可选：关键字，匹配名称/路径/摘要/描述/分组")] string? keyword = null,
-        [Description("可选：分组名（tag）")] string? tag = null,
+        [Description("可选：分组名（沿用 tag 字段）")] string? tag = null,
         [Description("可选：请求方法，如 GET、POST")] string? method = null,
         [Description("页码，从 1 开始")] int page = 1,
-        [Description("每页条数，1-200")] int pageSize = 50)
+        [Description("每页条数，1-200")] int pageSize = 50,
+        [Description("可选：标签数组，接口须包含全部指定标签")] string[]? tags = null)
     {
         if (_access.Current is null) return Error("登录已失效，请重新登录");
         var p = _projects.GetByKey(projectKey);
@@ -56,7 +57,7 @@ public sealed class PostClientTools
 
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 200);
-        var (items, total) = _endpoints.List(p.Id, keyword, tag, method?.ToUpperInvariant(), page, pageSize);
+        var (items, total) = _endpoints.List(p.Id, keyword, tag, method?.ToUpperInvariant(), page, pageSize, tags);
         return JsonDefaults.Serialize(new
         {
             projectKey = p.Key,
@@ -67,15 +68,16 @@ public sealed class PostClientTools
         });
     }
 
-    [McpServerTool(Name = "search_endpoints"), Description("按关键字跨项目搜索接口（匹配名称、路径、摘要、描述、分组），返回匹配接口摘要、所属项目标识及 version。")]
+    [McpServerTool(Name = "search_endpoints"), Description("按关键字或标签跨项目搜索接口（关键字匹配名称、路径、摘要、描述、分组、标签），返回匹配接口摘要、所属项目标识及 version。")]
     public string SearchEndpoints(
-        [Description("搜索关键字")] string keyword,
+        [Description("可选：搜索关键字；只按标签搜索时可省略")] string? keyword = null,
         [Description("可选：限定某个项目标识")] string? projectKey = null,
-        [Description("最多返回条数，1-100")] int limit = 30)
+        [Description("最多返回条数，1-100")] int limit = 30,
+        [Description("可选：标签数组，接口须包含全部指定标签")] string[]? tags = null)
     {
         var user = _access.Current;
         if (user is null) return Error("登录已失效，请重新登录");
-        if (string.IsNullOrWhiteSpace(keyword)) return Error("keyword 不能为空");
+        if (string.IsNullOrWhiteSpace(keyword) && EndpointRules.NormalizeTags(tags).Count == 0) return Error("请提供关键字或标签");
         string? projectId = null;
         if (!string.IsNullOrWhiteSpace(projectKey))
         {
@@ -84,7 +86,7 @@ public sealed class PostClientTools
             if (!_access.CanAccess(p.Id)) return Error("无权访问此项目");
             projectId = p.Id;
         }
-        var hits = _endpoints.Search(keyword.Trim(), projectId, Math.Clamp(limit, 1, 100), user.Role == "admin" ? null : user.Id);
+        var hits = _endpoints.Search(keyword?.Trim() ?? "", projectId, Math.Clamp(limit, 1, 100), user.Role == "admin" ? null : user.Id, tags);
         return JsonDefaults.Serialize(new
         {
             total = hits.Count,
@@ -97,6 +99,7 @@ public sealed class PostClientTools
                 path = h.Path,
                 name = h.Name,
                 tag = h.Tag,
+                tags = h.Tags,
                 summary = h.Summary,
                 version = h.Version,
             }),
@@ -135,12 +138,13 @@ public sealed class PostClientTools
         });
     }
 
-    [McpServerTool(Name = "get_project_doc"), Description("获取 Markdown 风格的接口文档。传 projectKey 返回整项目文档（含目录）；传 endpointId 返回单个接口文档；可传 tag 只导出某个分组；可传 maskSecrets=true 对 Authorization/Cookie 等敏感请求头脱敏。")]
+    [McpServerTool(Name = "get_project_doc"), Description("获取 Markdown 风格的接口文档。传 projectKey 返回整项目文档（含目录）；传 endpointId 返回单个接口文档；项目文档可按 tag（分组）与 tags（标签）筛选；可传 maskSecrets=true 对 Authorization/Cookie 等敏感请求头脱敏。")]
     public string GetProjectDoc(
         [Description("项目标识（传 endpointId 时可省略）")] string? projectKey = null,
         [Description("可选：只导出指定接口 id")] string? endpointId = null,
         [Description("可选：只导出指定分组")] string? tag = null,
-        [Description("是否对敏感请求头脱敏，默认 false")] bool maskSecrets = false)
+        [Description("是否对敏感请求头脱敏，默认 false")] bool maskSecrets = false,
+        [Description("可选：项目文档的标签数组，接口须包含全部指定标签")] string[]? tags = null)
     {
         if (_access.Current is null) return Error("登录已失效，请重新登录");
         var opts = new MarkdownOptions { MaskSecrets = maskSecrets };
@@ -157,7 +161,7 @@ public sealed class PostClientTools
         if (project is null) return $"项目不存在：{projectKey}。可先调用 list_projects 查看可用项目";
         if (!_access.CanAccess(project.Id)) return Error("无权访问此项目");
 
-        var eps = _endpoints.ListDetails(project.Id, tag);
+        var eps = _endpoints.ListDetails(project.Id, tag, tags);
         return MarkdownExporter.Project(project, eps, opts);
     }
 
@@ -168,18 +172,19 @@ public sealed class PostClientTools
         return JsonDefaults.Serialize(CurlParser.Parse(curl));
     }
 
-    [McpServerTool(Name = "create_endpoint"), Description("在指定项目下新建接口。可以直接传 curl（自动解析），也可以传结构化 endpoint（与 get_endpoint 返回的 endpoint 同结构）；两者同时传入时，endpoint 中的非空字段覆盖 curl 解析结果。name / tag 可覆盖接口名称和分组。返回创建后的完整接口（含 id 与 version=1）。")]
+    [McpServerTool(Name = "create_endpoint"), Description("在指定项目下新建接口。可以直接传 curl（自动解析），也可以传结构化 endpoint（与 get_endpoint 返回的 endpoint 同结构）；两者同时传入时，endpoint 中的非空字段覆盖 curl 解析结果。name / tag / tags 可指定接口名称、分组和标签。返回创建后的完整接口（含 id 与 version=1）。")]
     public string CreateEndpoint(
         [Description("项目标识（项目 key，可通过 list_projects 获取）")] string projectKey,
         [Description("可选：curl 命令，传入后自动解析为接口定义")] string? curl = null,
-        [Description("可选：结构化接口定义 JSON（name、method、path、tag、summary、description、request、responses 等字段）")] EndpointDetail? endpoint = null,
+        [Description("可选：结构化接口定义 JSON（name、method、path、tag（分组）、tags（标签数组，空数组清除标签）、summary、description、request、responses 等字段）")] EndpointDetail? endpoint = null,
         [Description("可选：接口名称，覆盖解析结果")] string? name = null,
-        [Description("可选：分组名，覆盖解析结果")] string? tag = null)
+        [Description("可选：分组名，覆盖解析结果")] string? tag = null,
+        [Description("可选：接口标签数组")] string[]? tags = null)
     {
         if (_access.Current is null) return Error("登录已失效，请重新登录");
         var p = _projects.GetByKey(projectKey);
         if (p is null) return Error($"项目不存在：{projectKey}。可先调用 list_projects 查看可用项目");
-        if (!_access.CanAccess(p.Id)) return Error("无权访问此项目");
+        if (_access.GetEndpointEditDenial(p.Id) is { } denial) return Error(denial);
 
         EndpointDetail target;
         if (!string.IsNullOrWhiteSpace(curl))
@@ -203,6 +208,7 @@ public sealed class PostClientTools
 
         if (!string.IsNullOrWhiteSpace(name)) target.Name = name;
         if (!string.IsNullOrWhiteSpace(tag)) target.Tag = tag;
+        if (tags is not null) target.Tags = tags.ToList();
         if (string.IsNullOrWhiteSpace(target.Name)) target.Name = $"{target.Method} {target.Path}".Trim();
 
         if (EndpointRules.NormalizeAndValidate(target) is { } err) return Error(err);
@@ -220,13 +226,13 @@ public sealed class PostClientTools
 
     [McpServerTool(Name = "update_endpoint"), Description("更新接口。必须提供接口 id 和当前 version（乐观锁）；建议先 get_endpoint 获取最新定义，修改后整体提交。version 过期会返回冲突及当前最新定义，需要合并后重试。")]
     public string UpdateEndpoint(
-        [Description("完整的接口定义 JSON，必须包含 id 和 version（其余字段：name、method、path、tag、summary、description、status、sortOrder、request、responses）")] EndpointDetail endpoint)
+        [Description("完整的接口定义 JSON，必须包含 id 和 version（其余字段：name、method、path、tag（分组）、tags（标签数组，空数组清除标签）、summary、description、status、sortOrder、request、responses）")] EndpointDetail endpoint)
     {
         if (_access.Current is null) return Error("登录已失效，请重新登录");
         if (string.IsNullOrWhiteSpace(endpoint.Id)) return Error("缺少 id");
         var existing = _endpoints.Get(endpoint.Id);
         if (existing is null) return Error("接口不存在");
-        if (!_access.CanAccess(existing.ProjectId)) return Error("无权访问此接口所属项目");
+        if (_access.GetEndpointEditDenial(existing.ProjectId) is { } denial) return Error(denial);
         if (endpoint.Version <= 0) return Error("缺少 version：请先调用 get_endpoint 获取最新版本号");
 
         if (EndpointRules.NormalizeAndValidate(endpoint) is { } err) return Error(err);
@@ -253,7 +259,7 @@ public sealed class PostClientTools
         if (_access.Current is null) return Error("登录已失效，请重新登录");
         var ep = _endpoints.Get(id);
         if (ep is null) return Error($"接口不存在：{id}");
-        if (!_access.CanAccess(ep.ProjectId)) return Error("无权访问此接口所属项目");
+        if (_access.GetEndpointEditDenial(ep.ProjectId) is { } denial) return Error(denial);
         if (!confirm)
             return Error($"未执行删除：目标为 {ep.Method} {ep.Path}（{ep.Name}）。确认删除请传入 confirm=true 再次调用");
 
@@ -269,6 +275,7 @@ public sealed class PostClientTools
         path = s.Path,
         name = s.Name,
         tag = s.Tag,
+        tags = s.Tags,
         summary = s.Summary,
         status = s.Status,
         version = s.Version,
@@ -282,6 +289,7 @@ public sealed class PostClientTools
         if (!string.IsNullOrWhiteSpace(src.Method)) target.Method = src.Method;
         if (!string.IsNullOrWhiteSpace(src.Path)) target.Path = src.Path;
         if (!string.IsNullOrWhiteSpace(src.Tag)) target.Tag = src.Tag;
+        if (src.Tags is not null) target.Tags = src.Tags;
         if (!string.IsNullOrWhiteSpace(src.Summary)) target.Summary = src.Summary;
         if (!string.IsNullOrWhiteSpace(src.Description)) target.Description = src.Description;
         if (!string.IsNullOrWhiteSpace(src.Status)) target.Status = src.Status;

@@ -12,20 +12,20 @@ public static class ExportEndpoints
     public static void MapExportApi(this WebApplication app)
     {
         // 整项目 Markdown（用于前端预览）
-        app.MapGet("/api/projects/{id}/doc", (string id, bool? mask, ProjectRepository projects, EndpointRepository repo) =>
+        app.MapGet("/api/projects/{id}/doc", (string id, bool? mask, string[]? tags, ProjectRepository projects, EndpointRepository repo) =>
         {
             var p = projects.Get(id);
             if (p is null) return ApiResults.Error("项目不存在", 404);
-            var md = MarkdownExporter.Project(p, repo.ListDetails(id), new MarkdownOptions { MaskSecrets = mask == true });
+            var md = MarkdownExporter.Project(p, repo.ListDetails(id, tags: tags), new MarkdownOptions { MaskSecrets = mask == true });
             return Results.Text(md, "text/markdown; charset=utf-8");
         });
 
         // 文件下载：md / zip / jsonl
-        app.MapGet("/api/projects/{id}/export", (string id, string? format, bool? mask, ProjectRepository projects, EndpointRepository repo) =>
+        app.MapGet("/api/projects/{id}/export", (string id, string? format, bool? mask, string[]? tags, ProjectRepository projects, EndpointRepository repo) =>
         {
             var p = projects.Get(id);
             if (p is null) return ApiResults.Error("项目不存在", 404);
-            var eps = repo.ListDetails(id);
+            var eps = repo.ListDetails(id, tags: tags);
             var opts = new MarkdownOptions { MaskSecrets = mask == true };
 
             switch ((format ?? "md").Trim().ToLowerInvariant())

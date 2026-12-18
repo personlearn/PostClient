@@ -22,7 +22,7 @@ public sealed class UserRepository(IDbContextFactory<PostClientDbContext> factor
         using var db = factory.CreateDbContext();
         var users = db.Users.AsNoTracking().OrderBy(u => u.CreatedAt).ThenBy(u => u.Username).ToList();
         var assignments = db.UserProjects.AsNoTracking().OrderBy(p => p.ProjectId).ToList().ToLookup(p => p.UserId);
-        foreach (var user in users) user.ProjectIds = assignments[user.Id].Select(p => p.ProjectId).ToList();
+        foreach (var user in users) SetProjects(user, assignments[user.Id]);
         return users;
     }
 
@@ -117,14 +117,24 @@ public sealed class UserRepository(IDbContextFactory<PostClientDbContext> factor
     private static void Assign(PostClientDbContext db, UserAccount user)
     {
         db.UserProjects.Where(p => p.UserId == user.Id).ExecuteDelete();
+        var editable = user.EditableProjectIds.ToHashSet(StringComparer.Ordinal);
         db.UserProjects.AddRange(user.ProjectIds.Distinct(StringComparer.Ordinal)
-            .Select(projectId => new UserProject { UserId = user.Id, ProjectId = projectId }));
+            .Select(projectId => new UserProject
+            {
+                UserId = user.Id, ProjectId = projectId, CanEdit = editable.Contains(projectId),
+            }));
     }
 
     private static UserAccount? WithProjects(PostClientDbContext db, UserAccount? user)
     {
         if (user is not null)
-            user.ProjectIds = db.UserProjects.Where(p => p.UserId == user.Id).OrderBy(p => p.ProjectId).Select(p => p.ProjectId).ToList();
+            SetProjects(user, db.UserProjects.AsNoTracking().Where(p => p.UserId == user.Id).OrderBy(p => p.ProjectId).ToList());
         return user;
+    }
+
+    private static void SetProjects(UserAccount user, IEnumerable<UserProject> assignments)
+    {
+        user.ProjectIds = assignments.Select(p => p.ProjectId).ToList();
+        user.EditableProjectIds = assignments.Where(p => p.CanEdit).Select(p => p.ProjectId).ToList();
     }
 }

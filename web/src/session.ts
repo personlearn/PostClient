@@ -6,12 +6,15 @@ export interface UserAccount {
   role: 'admin' | 'user'
   enabled: boolean
   projectIds: string[]
+  editableProjectIds: string[]
   createdAt: string
 }
 
 const TOKEN_KEY = 'postclient_token'
 export const currentUser = ref<UserAccount | null>(null)
 export const isAdmin = computed(() => currentUser.value?.role === 'admin')
+export const canEditEndpoints = (projectId: string) =>
+  isAdmin.value || currentUser.value?.editableProjectIds?.includes(projectId) === true
 export const getToken = () => sessionStorage.getItem(TOKEN_KEY)
 export function setSession(token: string, user: UserAccount) {
   sessionStorage.setItem(TOKEN_KEY, token)

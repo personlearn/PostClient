@@ -45,8 +45,8 @@ export const updateProject = (id: string, p: Partial<Project>) => http.put<Proje
 export const deleteProject = (id: string) => http.delete(`/projects/${id}`)
 
 // ---------------- 接口 ----------------
-export const listEndpoints = (projectId: string, params?: { keyword?: string; tag?: string; method?: string; page?: number; pageSize?: number }) =>
-  http.get<{ items: EndpointSummary[]; total: number }>(`/projects/${projectId}/endpoints`, { params }).then((r) => r.data)
+export const listEndpoints = (projectId: string, params?: { keyword?: string; tag?: string; tags?: string[]; method?: string; page?: number; pageSize?: number }) =>
+  http.get<{ items: EndpointSummary[]; total: number }>(`/projects/${projectId}/endpoints`, { params, paramsSerializer: { indexes: null } }).then((r) => r.data)
 
 export const getEndpoint = (id: string) => http.get<EndpointDetail>(`/endpoints/${id}`).then((r) => r.data)
 export const createEndpoint = (projectId: string, ep: EndpointDetail) =>
@@ -58,8 +58,8 @@ export const deleteEndpoint = (id: string) => http.delete(`/endpoints/${id}`)
 export const parseCurl = (curl: string) => http.post<CurlParseResult>('/curl/parse', { curl }).then((r) => r.data)
 
 // ---------------- 文档与导出 ----------------
-export const getProjectDoc = (id: string, mask = false) =>
-  http.get(`/projects/${id}/doc`, { params: { mask }, responseType: 'text', transformResponse: [(d) => d] }).then((r) => r.data as string)
+export const getProjectDoc = (id: string, mask = false, tags: string[] = []) =>
+  http.get(`/projects/${id}/doc`, { params: { mask, tags }, paramsSerializer: { indexes: null }, responseType: 'text', transformResponse: [(d) => d] }).then((r) => r.data as string)
 
 export const getEndpointDoc = (id: string, mask = false) =>
   http.get(`/endpoints/${id}/doc`, { params: { mask }, responseType: 'text', transformResponse: [(d) => d] }).then((r) => r.data as string)
@@ -67,8 +67,8 @@ export const getEndpointDoc = (id: string, mask = false) =>
 export const getEndpointCurl = (id: string, mask = false) =>
   http.get<{ curl: string }>(`/endpoints/${id}/curl`, { params: { mask } }).then((r) => r.data.curl)
 
-export async function downloadProjectExport(id: string, format: 'md' | 'zip' | 'jsonl', mask: boolean, filename: string) {
-  const res = await http.get(`/projects/${id}/export`, { params: { format, mask }, responseType: 'blob' })
+export async function downloadProjectExport(id: string, format: 'md' | 'zip' | 'jsonl', mask: boolean, filename: string, tags: string[] = []) {
+  const res = await http.get(`/projects/${id}/export`, { params: { format, mask, tags }, paramsSerializer: { indexes: null }, responseType: 'blob' })
   triggerBlobDownload(res.data, filename)
 }
 

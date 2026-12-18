@@ -50,11 +50,11 @@ public static class ProjectsEndpoints
             repo.Delete(id) ? Results.NoContent() : ApiResults.Error("项目不存在", 404));
 
         // ---- 项目下的接口列表 / 新建 ----
-        g.MapGet("/{projectId}/endpoints", (string projectId, string? keyword, string? tag, string? method, int? page, int? pageSize,
+        g.MapGet("/{projectId}/endpoints", (string projectId, string? keyword, string? tag, string? method, int? page, int? pageSize, string[]? tags,
             ProjectRepository projects, EndpointRepository repo) =>
         {
             if (projects.Get(projectId) is null) return ApiResults.Error("项目不存在", 404);
-            var (items, total) = repo.List(projectId, keyword, tag, method, page, pageSize);
+            var (items, total) = repo.List(projectId, keyword, tag, method, page, pageSize, tags);
             return Results.Ok(new { items, total });
         });
 

@@ -8,7 +8,7 @@ namespace PostClient.Api.Endpoints;
 
 public sealed record LoginInput(string Username, string Password);
 public sealed record ChangePasswordInput(string CurrentPassword, string NewPassword);
-public sealed record SaveUserInput(string Username, string? Password, string Role, bool Enabled, List<string>? ProjectIds);
+public sealed record SaveUserInput(string Username, string? Password, string Role, bool Enabled, List<string>? ProjectIds, List<string>? EditableProjectIds = null);
 
 public static class AuthEndpoints
 {
@@ -53,7 +53,8 @@ public static class AuthEndpoints
             var user = new UserAccount
             {
                 Id = IdGen.NewId(), Username = input.Username.Trim(), Role = input.Role, Enabled = input.Enabled,
-                ProjectIds = input.Role == "admin" ? [] : input.ProjectIds ?? [],
+                ProjectIds = input.Role == "admin" ? [] : input.ProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [],
+                EditableProjectIds = input.Role == "admin" ? [] : input.EditableProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [],
                 CreatedAt = Clock.NowIso(), TokenVersion = Guid.NewGuid().ToString("N"),
             };
             user.PasswordHash = hasher.HashPassword(user, input.Password!);
@@ -72,7 +73,8 @@ public static class AuthEndpoints
             if (id == access.Current!.Id && (input.Role != "admin" || !input.Enabled))
                 return ApiResults.Error("不能降级或停用当前登录账户", 400);
             user.Username = input.Username.Trim(); user.Role = input.Role; user.Enabled = input.Enabled;
-            user.ProjectIds = input.Role == "admin" ? [] : input.ProjectIds ?? [];
+            user.ProjectIds = input.Role == "admin" ? [] : input.ProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [];
+            user.EditableProjectIds = input.Role == "admin" ? [] : input.EditableProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [];
             if (!string.IsNullOrEmpty(input.Password)) user.PasswordHash = hasher.HashPassword(user, input.Password);
             user.TokenVersion = Guid.NewGuid().ToString("N");
             try { users.Update(user); }
@@ -97,6 +99,8 @@ public static class AuthEndpoints
         if (input.Role is not ("admin" or "user")) return "无效的账户角色";
         if ((creating || !string.IsNullOrEmpty(input.Password)) && PasswordError(input.Password) is { } error) return error;
         if (input.Role == "user" && (input.ProjectIds ?? []).Any(id => string.IsNullOrWhiteSpace(id) || projects.Get(id) is null)) return "勾选的项目不存在";
+        if (input.Role == "user" && (input.EditableProjectIds ?? []).Except(input.ProjectIds ?? [], StringComparer.Ordinal).Any())
+            return "可编辑的项目必须同时勾选查看权限";
         return null;
     }
 }

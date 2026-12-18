@@ -481,6 +481,13 @@ pre {
   white-space: nowrap;
 }
 
+.endpoint-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
 .ep-updated {
   width: 140px;
   flex-shrink: 0;

@@ -19,16 +19,16 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
     private static readonly Expression<Func<EndpointDetail, EndpointSummary>> Summary = e => new EndpointSummary
     {
         Id = e.Id, ProjectId = e.ProjectId, Name = e.Name, Method = e.Method, Path = e.Path,
-        Tag = e.Tag, Summary = e.Summary, Status = e.Status, SortOrder = e.SortOrder,
+        Tag = e.Tag, Tags = e.Tags, Summary = e.Summary, Status = e.Status, SortOrder = e.SortOrder,
         Version = e.Version, CreatedAt = e.CreatedAt, UpdatedAt = e.UpdatedAt,
     };
 
     public (List<EndpointSummary> Items, int Total) List(
         string projectId, string? keyword = null, string? tag = null, string? method = null,
-        int? page = null, int? pageSize = null)
+        int? page = null, int? pageSize = null, IEnumerable<string>? tags = null)
     {
         using var db = factory.CreateDbContext();
-        var query = FilterKeyword(db.Endpoints.AsNoTracking().Where(e => e.ProjectId == projectId), keyword);
+        var query = FilterTags(FilterKeyword(db.Endpoints.AsNoTracking().Where(e => e.ProjectId == projectId), keyword), tags);
         if (tag is not null) query = query.Where(e => (e.Tag ?? "") == tag.Trim());
         if (!string.IsNullOrWhiteSpace(method)) query = query.Where(e => e.Method == method.Trim().ToUpperInvariant());
         var total = query.Count();
@@ -38,10 +38,10 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         return (ordered.Select(Summary).ToList(), total);
     }
 
-    public List<EndpointDetail> ListDetails(string projectId, string? tag = null)
+    public List<EndpointDetail> ListDetails(string projectId, string? tag = null, IEnumerable<string>? tags = null)
     {
         using var db = factory.CreateDbContext();
-        var query = db.Endpoints.AsNoTracking().Where(e => e.ProjectId == projectId);
+        var query = FilterTags(db.Endpoints.AsNoTracking().Where(e => e.ProjectId == projectId), tags);
         if (tag is not null) query = query.Where(e => (e.Tag ?? "") == tag.Trim());
         return Order(query).ToList();
     }
@@ -58,10 +58,10 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         return db.Endpoints.AsNoTracking().SingleOrDefault(e => e.ProjectId == projectId && e.Method == method && e.Path == path);
     }
 
-    public List<EndpointSummary> Search(string keyword, string? projectId = null, int limit = 30, string? userId = null)
+    public List<EndpointSummary> Search(string keyword, string? projectId = null, int limit = 30, string? userId = null, IEnumerable<string>? tags = null)
     {
         using var db = factory.CreateDbContext();
-        var query = FilterKeyword(db.Endpoints.AsNoTracking(), keyword);
+        var query = FilterTags(FilterKeyword(db.Endpoints.AsNoTracking(), keyword), tags);
         if (projectId is not null) query = query.Where(e => e.ProjectId == projectId);
         if (userId is not null) query = query.Where(e => db.UserProjects.Any(p => p.ProjectId == e.ProjectId && p.UserId == userId));
         // Apply project permissions before Take, and avoid loading request/response JSON for summaries.
@@ -105,6 +105,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         if (input.Version != current.Version) return new(UpdateStatus.Conflict, null, current);
         if (DuplicateExists(db, current.ProjectId, input.Method, input.Path, id)) return new(UpdateStatus.Duplicate, null, current);
         var updated = BuildForWrite(id, current.ProjectId, input, current.Version + 1, current.CreatedAt, Clock.NowIso());
+        updated.Tags = input.Tags ?? current.Tags;
         db.Entry(current).CurrentValues.SetValues(updated);
         AddRevision(db, updated);
         try { db.SaveChanges(); }
@@ -159,6 +160,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         snapshot.Id = endpointId;
         snapshot.ProjectId = current.ProjectId;
         snapshot.Version = current.Version;
+        snapshot.Tags ??= [];
         return Update(endpointId, snapshot);
     }
 
@@ -175,6 +177,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
             var now = Clock.NowIso();
             var endpoint = BuildForWrite(existing?.Id ?? IdGen.NewId(), projectId, item,
                 (existing?.Version ?? 0) + 1, existing?.CreatedAt ?? now, now);
+            endpoint.Tags = item.Tags ?? existing?.Tags ?? [];
             if (existing is null) { db.Endpoints.Add(endpoint); created++; }
             else { db.Entry(existing).CurrentValues.SetValues(endpoint); updated++; }
             AddRevision(db, endpoint);
@@ -196,19 +199,28 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
     private static IOrderedQueryable<EndpointDetail> Order(IQueryable<EndpointDetail> query) =>
         query.OrderBy(e => EF.Functions.Collate(e.Tag ?? "", "NOCASE")).ThenBy(e => e.SortOrder).ThenBy(e => e.Path).ThenBy(e => e.Method);
 
+    private static IQueryable<EndpointDetail> FilterTags(IQueryable<EndpointDetail> query, IEnumerable<string>? tags)
+    {
+        var labels = EndpointRules.NormalizeTags(tags);
+        if (labels.Count > EndpointRules.MaxTags) return query.Where(_ => false);
+        foreach (var tag in labels)
+            query = query.Where(e => e.Tags!.Contains(tag));
+        return query;
+    }
+
     private static IQueryable<EndpointDetail> FilterKeyword(IQueryable<EndpointDetail> query, string? keyword)
     {
         if (string.IsNullOrWhiteSpace(keyword)) return query;
         var pattern = "%" + keyword.Trim().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
         return query.Where(e => EF.Functions.Like(e.Name, pattern, "\\") || EF.Functions.Like(e.Path, pattern, "\\")
             || EF.Functions.Like(e.Summary ?? "", pattern, "\\") || EF.Functions.Like(e.Description ?? "", pattern, "\\")
-            || EF.Functions.Like(e.Tag ?? "", pattern, "\\"));
+            || EF.Functions.Like(e.Tag ?? "", pattern, "\\") || e.Tags!.Any(tag => EF.Functions.Like(tag, pattern, "\\")));
     }
 
     private static EndpointDetail BuildForWrite(string id, string projectId, EndpointDetail input, int version, string createdAt, string updatedAt) => new()
     {
         Id = id, ProjectId = projectId, Name = input.Name, Method = input.Method, Path = input.Path,
-        Tag = input.Tag, Summary = input.Summary, Description = input.Description, Status = input.Status,
+        Tag = input.Tag, Tags = input.Tags ?? [], Summary = input.Summary, Description = input.Description, Status = input.Status,
         SortOrder = input.SortOrder, Version = version, CreatedAt = createdAt, UpdatedAt = updatedAt,
         Request = input.Request ?? new RequestDef(), Responses = input.Responses ?? [],
     };
