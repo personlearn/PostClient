@@ -16,7 +16,7 @@ public static class ProjectsEndpoints
         g.MapGet("/{id}", (string id, ProjectRepository repo) =>
             repo.Get(id) is { } p ? Results.Ok(p) : ApiResults.Error("项目不存在", 404));
 
-        g.MapPost("", (Project input, ProjectRepository repo) =>
+        g.MapPost("", (Project input, ProjectRepository repo, HttpRequest request) =>
         {
             Normalize(input);
             if (Validate(input, repo, null) is { } err) return err;
@@ -28,7 +28,7 @@ public static class ProjectsEndpoints
             try { repo.Create(input); }
             catch (Exception ex) when (PersistenceErrors.IsUniqueViolation(ex))
             { return ApiResults.Error($"项目标识“{input.Key}”已存在", 409); }
-            return Results.Created($"/api/projects/{input.Id}", input);
+            return Results.Created($"{request.PathBase}/api/projects/{input.Id}", input);
         });
 
         g.MapPut("/{id}", (string id, Project input, ProjectRepository repo) =>
@@ -59,14 +59,14 @@ public static class ProjectsEndpoints
         });
 
         g.MapPost("/{projectId}/endpoints", (string projectId, EndpointDetail input,
-            ProjectRepository projects, EndpointRepository repo) =>
+            ProjectRepository projects, EndpointRepository repo, HttpRequest request) =>
         {
             if (projects.Get(projectId) is null) return ApiResults.Error("项目不存在", 404);
             if (EndpointRules.NormalizeAndValidate(input) is { } err) return ApiResults.Error(err, 400);
             try
             {
                 var created = repo.Create(projectId, input);
-                return Results.Created($"/api/endpoints/{created.Id}", created);
+                return Results.Created($"{request.PathBase}/api/endpoints/{created.Id}", created);
             }
             catch (DuplicateEndpointException ex)
             {

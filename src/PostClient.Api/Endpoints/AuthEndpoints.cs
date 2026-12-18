@@ -47,7 +47,7 @@ public static class AuthEndpoints
         });
 
         app.MapGet("/api/users", (UserRepository users) => Results.Ok(users.List()));
-        app.MapPost("/api/users", (SaveUserInput input, UserRepository users, ProjectRepository projects, IPasswordHasher<UserAccount> hasher) =>
+        app.MapPost("/api/users", (SaveUserInput input, UserRepository users, ProjectRepository projects, IPasswordHasher<UserAccount> hasher, HttpRequest request) =>
         {
             if (Validate(input, projects, creating: true) is { } error) return ApiResults.Error(error, 400);
             var user = new UserAccount
@@ -60,7 +60,7 @@ public static class AuthEndpoints
             user.PasswordHash = hasher.HashPassword(user, input.Password!);
             try { users.Create(user); }
             catch (Exception ex) when (PersistenceErrors.IsConstraintViolation(ex)) { return ApiResults.Error("用户名已存在或项目已被删除，请刷新重试", 409); }
-            return Results.Created($"/api/users/{user.Id}", user);
+            return Results.Created($"{request.PathBase}/api/users/{user.Id}", user);
         });
         app.MapPut("/api/users/{id}", (string id, SaveUserInput input, AccessControl access, UserRepository users, ProjectRepository projects, IPasswordHasher<UserAccount> hasher) =>
         {

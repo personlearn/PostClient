@@ -80,7 +80,6 @@ app.UseAuthorization();
 app.UseMiddleware<AccessMiddleware>();
 app.UseRateLimiter();
 
-app.UseDefaultFiles();
 app.UseStaticFiles();
 
 app.MapAuthApi();
@@ -92,7 +91,14 @@ app.MapHttpApi();
 app.MapMcp("/mcp");
 
 var indexFile = Path.Combine(app.Environment.WebRootPath ?? Path.Combine(baseDir, "wwwroot"), "index.html");
-app.MapFallback(async ctx =>
+// Both the explicit index URL and SPA routes need the IIS application's path base.
+app.MapMethods("/index.html", [HttpMethods.Get, HttpMethods.Head], WriteSpaIndex);
+app.MapFallback(WriteSpaIndex);
+
+app.Run();
+return 0;
+
+async Task WriteSpaIndex(HttpContext ctx)
 {
     if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/mcp"))
     {
@@ -107,10 +113,11 @@ app.MapFallback(async ctx =>
         return;
     }
     ctx.Response.ContentType = "text/html; charset=utf-8";
-    await ctx.Response.SendFileAsync(indexFile);
-});
-
-app.Run();
-return 0;
+    ctx.Response.Headers.CacheControl = "no-cache";
+    var appBase = ctx.Request.PathBase.ToUriComponent().TrimEnd('/') + "/";
+    var html = await File.ReadAllTextAsync(indexFile, ctx.RequestAborted);
+    html = html.Replace("<base href=\"/\" />", $"<base href=\"{HtmlEncoder.Default.Encode(appBase)}\" />", StringComparison.Ordinal);
+    await ctx.Response.WriteAsync(html, ctx.RequestAborted);
+}
 
 public partial class Program { }

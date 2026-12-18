@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { deleteUser, listUsers, saveUser, type SaveUserInput } from '../auth'
 import { errMsg, listProjects } from '../api'
 import { clearSession, currentUser, type UserAccount } from '../session'
 import type { Project } from '../types'
 
+const router = useRouter()
 const users = ref<UserAccount[]>([])
 const projects = ref<Project[]>([])
 const loading = ref(false)
@@ -57,7 +59,7 @@ async function submit() {
     visible.value = false
     form.password = ''
     ElMessage.success(editing.value ? '账户已更新，原登录凭证已失效' : '账户已创建')
-    if (changedSelf) { clearSession(); window.location.assign('/login'); return }
+    if (changedSelf) { clearSession(); window.location.assign(router.resolve({ name: 'login' }).href); return }
     await load()
   } catch (error) { ElMessage.error(errMsg(error)) }
   finally { saving.value = false }

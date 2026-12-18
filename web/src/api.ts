@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { appBase } from './appBase'
 import { clearSession, getToken } from './session'
 import type {
   CurlParseResult,
@@ -10,7 +11,7 @@ import type {
   RevisionInfo,
 } from './types'
 
-export const http = axios.create({ baseURL: '/api', timeout: 120000 })
+export const http = axios.create({ baseURL: `${appBase}api`, timeout: 120000 })
 
 http.interceptors.request.use((config) => {
   const token = getToken()

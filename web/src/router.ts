@@ -1,9 +1,10 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { appBase } from './appBase'
 import { loadSession } from './auth'
 import { currentUser, getToken, isAdmin } from './session'
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(appBase),
   routes: [
     { path: '/login', name: 'login', component: () => import('./views/LoginView.vue') },
     { path: '/users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { admin: true } },

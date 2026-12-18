@@ -48,6 +48,8 @@ npm run dev        # http://localhost:5173，/api 与 /mcp 代理到 5080
 
 网站物理路径应指向 .NET 发布目录。项目的 `src/PostClient.Api/web.config` 会随发布保留，移除本站点的 `WebDAVModule` 和 `WebDAV` 处理程序，防止 IIS 提前拦截 API 的 `PUT` / `DELETE` 请求并返回 405。
 
+IIS 子应用部署时，将 `/postclient` 等别名添加为「应用程序」，物理路径指向发布目录。前端会自动沿用 IIS 应用路径，根站点和子应用可共用同一份发布产物。重新部署时，先在 `web` 目录执行 `npm ci` 和 `npm run build`，再从仓库根目录运行 `dotnet publish src/PostClient.Api -c Release`，一起更新后端和 `wwwroot`，保留已有的 SQLite 数据和站点配置。
+
 如果 IIS 报 `500.19 / 0x80070021`，提示 `modules` 配置节被锁定，请在管理员 PowerShell 中仅为该站点解锁（将 `postclient` 替换为实际站点名称）：
 
 ```powershell
@@ -151,7 +153,7 @@ dotnet ef database update --project ../PostClient.Data --startup-project . -- --
 ### 方式一：HTTP（流式）
 
 - 服务已在运行时直接连：`http://localhost:5080/mcp`
-- IIS 端口为 60010 时使用 `http://localhost:60010/mcp`。先登录网页，点击右上角“复制 MCP 令牌”，配置下方 Authorization；令牌过期后需重新登录获取。
+- IIS 端口为 60010 时使用 `http://localhost:60010/mcp`，部署在 `/postclient` 子应用时使用 `http://localhost:60010/postclient/mcp`。先登录网页，点击右上角“复制 MCP 令牌”，配置下方 Authorization；令牌过期后需重新登录获取。
 - 通用 MCP 客户端配置示例：
 
 ```json
