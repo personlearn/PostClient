@@ -14,7 +14,7 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218064717_EndpointRevisionNotes";
+    public override string LastMigrationId => "20261221064008_ProjectVariables";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -139,6 +139,10 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Description")
                     .HasColumnType("TEXT")
                     .HasColumnName("description");
+
+                b.Property<string>("Environments")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("environments_json");
 
                 b.Property<string>("Key")
                     .IsRequired()
@@ -273,6 +277,30 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("endpoint_revisions");
             });
 
+        modelBuilder.Entity("PostClient.Data.ProjectVariable", b =>
+            {
+                b.Property<string>("ProjectId")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("project_id");
+
+                b.Property<string>("EnvironmentId")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("environment_id");
+
+                b.Property<string>("Name")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("name");
+
+                b.Property<string>("ProtectedValue")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("protected_value");
+
+                b.HasKey("ProjectId", "EnvironmentId", "Name");
+
+                b.ToTable("project_variables");
+            });
+
         modelBuilder.Entity("PostClient.Data.UserProject", b =>
             {
                 b.Property<string>("UserId")
@@ -310,6 +338,15 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("PostClient.Core.EndpointDetail", null)
                     .WithMany()
                     .HasForeignKey("EndpointId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("PostClient.Data.ProjectVariable", b =>
+            {
+                b.HasOne("PostClient.Core.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

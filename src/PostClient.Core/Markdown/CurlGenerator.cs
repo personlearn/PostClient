@@ -34,7 +34,7 @@ public static class CurlGenerator
                 hasContentType = true;
             }
             var v = h.Example ?? "";
-            if (maskSecrets && IsSecretHeader(name)) v = "<redacted>";
+            if (maskSecrets && IsSecretHeader(name)) v = VariableReference.MaskHeader(v);
             headers.Add((name, v));
         }
 
@@ -44,7 +44,7 @@ public static class CurlGenerator
         if (req.Auth?.Type == "bearer" && !hasAuthHeader)
         {
             var token = string.IsNullOrEmpty(req.Auth.Token) ? "<token>" : req.Auth.Token!;
-            headers.Add(("Authorization", maskSecrets ? "Bearer <redacted>" : "Bearer " + token));
+            headers.Add(("Authorization", "Bearer " + (maskSecrets ? VariableReference.MaskValue(token) : token)));
         }
 
         foreach (var (name, value) in headers)
@@ -54,7 +54,7 @@ public static class CurlGenerator
         {
             var user = req.Auth.Username ?? "";
             var pass = req.Auth.Password ?? "";
-            lines.Add($"-u {Quote(maskSecrets ? user + ":<redacted>" : user + ":" + pass)}");
+            lines.Add($"-u {Quote(user + ":" + (maskSecrets ? VariableReference.MaskValue(pass) : pass))}");
         }
 
         switch (body.Type)

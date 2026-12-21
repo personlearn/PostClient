@@ -29,6 +29,12 @@ public static class Clock
     public static string NowIso() => DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
 }
 
+public sealed record ProjectEnvironment(string Name, string BaseUrl)
+{
+    // Older rows did not store an ID. Keep their derived ID when the environment is edited.
+    public string Id { get; init; } = Name?.ToUpperInvariant() ?? "";
+}
+
 public sealed class Project
 {
     public string Id { get; set; } = "";
@@ -36,10 +42,26 @@ public sealed class Project
     public string Name { get; set; } = "";
     public string? Description { get; set; }
     public string? BaseUrl { get; set; }
+    public List<ProjectEnvironment>? Environments { get; set; }
     public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
     /// <summary>仅列表查询时填充，不落库。</summary>
     public int EndpointCount { get; set; }
+
+    public bool TryResolveBaseUrl(string? environment, out string? baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(environment))
+        {
+            baseUrl = BaseUrl;
+            return true;
+        }
+        var match = FindEnvironment(environment);
+        baseUrl = match?.BaseUrl;
+        return match is not null;
+    }
+
+    public ProjectEnvironment? FindEnvironment(string name) =>
+        Environments?.Find(item => item.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
 }
 
 public class EndpointSummary

@@ -37,7 +37,7 @@ public sealed partial class PostClientTools
         _access = access;
     }
 
-    [McpServerTool(Name = "list_projects"), Description("列出 PostClient 中的所有项目（id、key 项目标识、名称、描述、BaseUrl、接口数量）。其他工具需要 projectKey 时先调用本工具。")]
+    [McpServerTool(Name = "list_projects"), Description("列出 PostClient 中的所有项目（id、key 项目标识、名称、描述、默认 Base URL、可选环境、接口数量）。其他工具需要 projectKey 时先调用本工具。")]
     public string ListProjects()
     {
         if (_access.Current is null) return Error("登录已失效，请重新登录");
@@ -48,6 +48,7 @@ public sealed partial class PostClientTools
             name = p.Name,
             description = p.Description,
             baseUrl = p.BaseUrl,
+            environments = p.Environments,
             endpointCount = p.EndpointCount,
             updatedAt = p.UpdatedAt,
         });
@@ -152,24 +153,26 @@ public sealed partial class PostClientTools
         return EndpointResult(ep, _projects.Get(ep.ProjectId), maskSecrets);
     }
 
-    [McpServerTool(Name = "get_project_doc"), Description("获取 Markdown 风格的接口文档。传 projectKey 返回整项目文档（含目录）；传 endpointId 返回单个接口文档；项目文档可按 group（分组，旧 tag 为别名）与 tags（标签）筛选；可传 maskSecrets=true 对 Authorization/Cookie 等敏感请求头脱敏。")]
+    [McpServerTool(Name = "get_project_doc"), Description("获取 Markdown 风格的接口文档。传 projectKey 返回整项目文档（含目录）；传 endpointId 返回单个接口文档；项目文档可按 group（分组，旧 tag 为别名）与 tags（标签）筛选；environment 选择 Base URL；可传 maskSecrets=true 对 Authorization/Cookie 等敏感请求头脱敏。")]
     public string GetProjectDoc(
         [Description("项目标识（传 endpointId 时可省略）")] string? projectKey = null,
         [Description("可选：只导出指定接口 id")] string? endpointId = null,
         [Description("可选：分组名旧别名，有 group 时以 group 为准")] string? tag = null,
         [Description("是否对敏感请求头脱敏，默认 false")] bool maskSecrets = false,
         [Description("可选：项目文档的标签数组，接口须包含全部指定标签")] string[]? tags = null,
-        [Description("可选：只导出指定分组，空字符串表示未分组")] string? group = null)
+        [Description("可选：只导出指定分组，空字符串表示未分组")] string? group = null,
+        [Description("可选：环境名称，由 list_projects 返回；省略时使用默认 Base URL")] string? environment = null)
     {
         if (_access.Current is null) return Error("登录已失效，请重新登录");
-        var opts = new MarkdownOptions { MaskSecrets = maskSecrets };
-
         if (!string.IsNullOrWhiteSpace(endpointId))
         {
             var ep = _endpoints.Get(endpointId);
             if (ep is null) return $"接口不存在：{endpointId}";
             if (!_access.CanAccess(ep.ProjectId)) return Error("无权访问此接口所属项目");
-            return MarkdownExporter.Endpoint(_projects.Get(ep.ProjectId), ep, 1, opts);
+            var parent = _projects.Get(ep.ProjectId);
+            if (parent is null) return Error("项目不存在");
+            if (!parent.TryResolveBaseUrl(environment, out var endpointBaseUrl)) return Error("项目环境不存在");
+            return MarkdownExporter.Endpoint(parent, ep, 1, new MarkdownOptions { MaskSecrets = maskSecrets, BaseUrl = endpointBaseUrl });
         }
         if (string.IsNullOrWhiteSpace(projectKey)) return "请提供 projectKey 或 endpointId";
         var project = _projects.GetByKey(projectKey);
@@ -177,7 +180,8 @@ public sealed partial class PostClientTools
         if (!_access.CanAccess(project.Id)) return Error("无权访问此项目");
 
         var eps = _endpoints.ListDetails(project.Id, group ?? tag, tags);
-        return MarkdownExporter.Project(project, eps, opts);
+        if (!project.TryResolveBaseUrl(environment, out var baseUrl)) return Error("项目环境不存在");
+        return MarkdownExporter.Project(project, eps, new MarkdownOptions { MaskSecrets = maskSecrets, BaseUrl = baseUrl });
     }
 
     [McpServerTool(Name = "parse_curl"), Description("把 cURL 命令解析为接口草稿（请求方法、路径、请求头、参数、请求体 Schema 与示例），只解析不保存。可再用 create_endpoint 保存。")]
@@ -368,8 +372,8 @@ public sealed partial class PostClientTools
             MaskHeaders(request["headers"]);
             if (request["auth"] is JsonObject auth)
             {
-                if (auth["token"] is not null) auth["token"] = "<redacted>";
-                if (auth["password"] is not null) auth["password"] = "<redacted>";
+                if (auth["token"] is not null) auth["token"] = VariableReference.MaskValue(auth["token"]!.GetValue<string>());
+                if (auth["password"] is not null) auth["password"] = VariableReference.MaskValue(auth["password"]!.GetValue<string>());
             }
         }
         if (json["responses"] is JsonArray responses)
@@ -382,7 +386,7 @@ public sealed partial class PostClientTools
         if (headers is not JsonArray array) return;
         foreach (var header in array.OfType<JsonObject>())
             if (header["name"]?.GetValue<string>() is { } name && CurlGenerator.IsSecretHeader(name) && header["example"] is not null)
-                header["example"] = "<redacted>";
+                header["example"] = VariableReference.MaskHeader(header["example"]!.GetValue<string>());
     }
 
     private static string Error(string message) => JsonDefaults.Serialize(new { error = message });

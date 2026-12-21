@@ -12,7 +12,7 @@ public sealed class ProjectRepository(IDbContextFactory<PostClientDbContext> fac
             .ThenBy(p => EF.Functions.Collate(p.Name, "NOCASE"))
             .Select(p => new Project
             {
-                Id = p.Id, Key = p.Key, Name = p.Name, Description = p.Description, BaseUrl = p.BaseUrl,
+                Id = p.Id, Key = p.Key, Name = p.Name, Description = p.Description, BaseUrl = p.BaseUrl, Environments = p.Environments,
                 CreatedAt = p.CreatedAt, UpdatedAt = p.UpdatedAt,
                 EndpointCount = db.Endpoints.Count(e => e.ProjectId == p.Id),
             }).ToList();
@@ -46,10 +46,23 @@ public sealed class ProjectRepository(IDbContextFactory<PostClientDbContext> fac
     public bool Update(Project project)
     {
         using var db = factory.CreateDbContext();
-        return db.Projects.Where(p => p.Id == project.Id).ExecuteUpdate(update => update
-            .SetProperty(p => p.Key, project.Key).SetProperty(p => p.Name, project.Name)
-            .SetProperty(p => p.Description, project.Description).SetProperty(p => p.BaseUrl, project.BaseUrl)
-            .SetProperty(p => p.UpdatedAt, project.UpdatedAt)) > 0;
+        using var transaction = db.Database.BeginTransaction();
+        var updated = db.Projects.Where(p => p.Id == project.Id).ExecuteUpdate(update =>
+        {
+            update.SetProperty(p => p.Key, project.Key).SetProperty(p => p.Name, project.Name)
+                .SetProperty(p => p.Description, project.Description).SetProperty(p => p.BaseUrl, project.BaseUrl)
+                .SetProperty(p => p.UpdatedAt, project.UpdatedAt);
+            if (project.Environments is not null)
+                update.SetProperty(p => p.Environments, project.Environments);
+        }) > 0;
+        if (updated && project.Environments is not null)
+        {
+            var environmentIds = project.Environments.Select(item => item.Id).ToArray();
+            db.ProjectVariables.Where(v => v.ProjectId == project.Id && v.EnvironmentId != "" && !environmentIds.Contains(v.EnvironmentId))
+                .ExecuteDelete();
+        }
+        transaction.Commit();
+        return updated;
     }
 
     public bool Delete(string id)

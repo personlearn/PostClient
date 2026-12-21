@@ -17,6 +17,14 @@ public sealed class UserProject
     public bool CanEdit { get; set; }
 }
 
+public sealed class ProjectVariable
+{
+    public string ProjectId { get; set; } = "";
+    public string EnvironmentId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string ProtectedValue { get; set; } = "";
+}
+
 public sealed class EndpointRevision
 {
     public long Id { get; set; }
@@ -31,6 +39,7 @@ public sealed class EndpointRevision
 public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> options) : DbContext(options)
 {
     public DbSet<Project> Projects => Set<Project>();
+    public DbSet<ProjectVariable> ProjectVariables => Set<ProjectVariable>();
     public DbSet<EndpointDetail> Endpoints => Set<EndpointDetail>();
     public DbSet<EndpointRevision> EndpointRevisions => Set<EndpointRevision>();
     public DbSet<UserAccount> Users => Set<UserAccount>();
@@ -45,6 +54,17 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
         projects.HasIndex(p => p.Key).IsUnique().HasDatabaseName("idx_projects_key");
         projects.Property(p => p.Key).UseCollation("NOCASE");
         projects.Ignore(p => p.EndpointCount);
+        projects.Property(p => p.Environments).HasColumnName("environments_json")
+            .HasConversion(value => JsonDefaults.Serialize(value), value => JsonDefaults.Deserialize<List<ProjectEnvironment>>(value))
+            .Metadata.SetValueComparer(new ValueComparer<List<ProjectEnvironment>?>(
+                (a, b) => JsonDefaults.Serialize(a) == JsonDefaults.Serialize(b),
+                value => JsonDefaults.Serialize(value).GetHashCode(),
+                value => value == null ? null : value.ToList()));
+
+        var variables = model.Entity<ProjectVariable>();
+        variables.ToTable("project_variables");
+        variables.HasKey(v => new { v.ProjectId, v.EnvironmentId, v.Name });
+        variables.HasOne<Project>().WithMany().HasForeignKey(v => v.ProjectId).OnDelete(DeleteBehavior.Cascade);
 
         var users = model.Entity<UserAccount>();
         users.ToTable("users", table => table.HasCheckConstraint("ck_users_role", "role IN ('admin', 'user')"));
@@ -102,7 +122,7 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
         foreach (var entity in model.Model.GetEntityTypes())
         foreach (var property in entity.GetProperties())
         {
-            if (property.Name is nameof(EndpointDetail.Request) or nameof(EndpointDetail.Responses)) continue;
+            if (property.Name is nameof(EndpointDetail.Request) or nameof(EndpointDetail.Responses) or nameof(Project.Environments)) continue;
             property.SetColumnName(string.Concat(property.Name.Select((c, i) =>
                 char.IsUpper(c) && i > 0 ? "_" + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString())));
         }

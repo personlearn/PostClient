@@ -9,11 +9,14 @@ import { canEditEndpoints } from '../session'
 import type { EndpointDetail, Project, RevisionInfo } from '../types'
 import MarkdownView from '../components/MarkdownView.vue'
 import TryItPanel from '../components/TryItPanel.vue'
+import ProjectEnvironmentSelect from '../components/ProjectEnvironmentSelect.vue'
+import { useProjectEnvironment } from '../projectEnvironment'
 
 const route = useRoute()
 const router = useRouter()
 const loading = ref(true)
 const project = ref<Project | null>(null)
+const { environment, baseUrl } = useProjectEnvironment(project)
 const endpoint = ref<EndpointDetail | null>(null)
 const editable = computed(() => !!project.value && canEditEndpoints(project.value.id))
 const activeTab = computed({
@@ -60,21 +63,23 @@ watch(() => route.params.id, async (id, _, onCleanup) => {
   }
 }, { immediate: true })
 
+let docRequest = 0
 async function loadDoc() {
   const ep = endpoint.value
   if (!ep?.id) {
     docContent.value = ''
     return
   }
+  const request = ++docRequest
   docLoading.value = true
+  docContent.value = ''
   try {
-    const masked = maskSecrets.value
-    const content = await getEndpointDoc(ep.id, masked)
-    if (endpoint.value?.id === ep.id && maskSecrets.value === masked) docContent.value = content
+    const content = await getEndpointDoc(ep.id, maskSecrets.value, environment.value || undefined)
+    if (request === docRequest && endpoint.value?.id === ep.id) docContent.value = content
   } catch (e) {
-    ElMessage.error(errMsg(e))
+    if (request === docRequest && endpoint.value?.id === ep.id) ElMessage.error(errMsg(e))
   } finally {
-    docLoading.value = false
+    if (request === docRequest) docLoading.value = false
   }
 }
 
@@ -135,7 +140,7 @@ async function restore(r: RevisionInfo) {
   }
 }
 
-watch(maskSecrets, () => {
+watch([maskSecrets, environment], () => {
   if (activeTab.value === 'doc' && endpoint.value?.id) loadDoc()
 })
 watch(activeTab, (t) => {
@@ -160,8 +165,9 @@ watch(activeTab, (t) => {
         <el-tag v-if="endpoint.id" size="small" effect="plain">v{{ endpoint.version }}</el-tag>
         <el-tag v-for="label in endpoint.tags" :key="label" size="small" type="info" effect="plain">{{ label }}</el-tag>
       </div>
-      <div class="editor-top-actions" v-if="editable">
-        <el-button type="primary" @click="router.push({ name: 'endpoint-edit', params: { id: endpoint.id } })">
+      <div class="editor-top-actions">
+        <ProjectEnvironmentSelect v-model="environment" :project="project" />
+        <el-button v-if="editable" type="primary" @click="router.push({ name: 'endpoint-edit', params: { id: endpoint.id } })">
           <el-icon><Edit /></el-icon>编辑接口
         </el-button>
       </div>
@@ -189,7 +195,7 @@ watch(activeTab, (t) => {
       </el-tab-pane>
 
       <el-tab-pane label="在线调试" name="debug" lazy>
-        <TryItPanel :endpoint="endpoint" :project="project" />
+        <TryItPanel :endpoint="endpoint" :project-id="project.id" :default-base-url="baseUrl" :environment="environment" />
       </el-tab-pane>
 
       <el-tab-pane label="变更历史" name="history" lazy>

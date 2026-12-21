@@ -36,13 +36,14 @@ public static class ProjectsEndpoints
             var existing = repo.Get(id);
             if (existing is null) return ApiResults.Error("项目不存在", 404);
             Normalize(input);
-            if (Validate(input, repo, id) is { } err) return err;
+            if (Validate(input, repo, id, existing) is { } err) return err;
             input.Id = id;
             input.CreatedAt = existing.CreatedAt;
             input.UpdatedAt = Clock.NowIso();
             try { repo.Update(input); }
             catch (Exception ex) when (PersistenceErrors.IsUniqueViolation(ex))
             { return ApiResults.Error($"项目标识“{input.Key}”已存在", 409); }
+            input.Environments ??= existing.Environments;
             return Results.Ok(input);
         });
 
@@ -85,7 +86,7 @@ public static class ProjectsEndpoints
         p.BaseUrl = string.IsNullOrWhiteSpace(p.BaseUrl) ? null : p.BaseUrl.Trim().TrimEnd('/');
     }
 
-    private static IResult? Validate(Project p, ProjectRepository repo, string? selfId)
+    private static IResult? Validate(Project p, ProjectRepository repo, string? selfId, Project? existing = null)
     {
         if (p.Name.Length == 0) return ApiResults.Error("项目名称不能为空", 400);
         if (p.Name.Length > 100) return ApiResults.Error("项目名称不能超过 100 个字符", 400);
@@ -94,6 +95,30 @@ public static class ProjectsEndpoints
         if (p.BaseUrl is not null &&
             (!Uri.TryCreate(p.BaseUrl, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)))
             return ApiResults.Error("Base URL 需为 http:// 或 https:// 开头的完整地址", 400);
+        if (p.Environments is not null)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var environmentIds = new HashSet<string>(StringComparer.Ordinal);
+            var environments = new List<ProjectEnvironment>();
+            foreach (var environment in p.Environments)
+            {
+                var name = environment?.Name?.Trim();
+                if (string.IsNullOrEmpty(name) || name.Length > 50 || name.Any(char.IsControl))
+                    return ApiResults.Error("环境名称不能为空、超过 50 个字符或包含控制字符", 400);
+                if (!names.Add(name)) return ApiResults.Error($"环境名称重复：{name}", 400);
+
+                var baseUrl = environment?.BaseUrl?.Trim().TrimEnd('/');
+                if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ||
+                    uri.Scheme is not ("http" or "https") || string.IsNullOrEmpty(uri.Host) ||
+                    baseUrl!.IndexOfAny(['?', '#']) >= 0 || uri.UserInfo.Length > 0)
+                    return ApiResults.Error($"环境「{name}」的 Base URL 必须是完整的 HTTP 或 HTTPS 地址，且不能包含用户信息、查询参数或片段", 400);
+                var previous = existing?.Environments?.Find(item => item.Id == environment?.Id) ?? existing?.FindEnvironment(name);
+                var environmentId = previous?.Id ?? IdGen.NewId();
+                if (!environmentIds.Add(environmentId)) return ApiResults.Error("不能重复使用同一项目环境", 400);
+                environments.Add(new(name, baseUrl) { Id = environmentId });
+            }
+            p.Environments = environments;
+        }
         if (repo.KeyExists(p.Key, selfId)) return ApiResults.Error($"项目标识“{p.Key}”已存在", 409);
         return null;
     }

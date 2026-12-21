@@ -70,7 +70,10 @@ public sealed class DataTests
         db.Initialize();
         db.Initialize();
         var projects = new ProjectRepository(db);
-        Assert.Equal("旧项目", projects.GetByKey("LEGACY")!.Name);
+        var legacyProject = projects.GetByKey("LEGACY")!;
+        Assert.Equal("旧项目", legacyProject.Name);
+        Assert.True(legacyProject.TryResolveBaseUrl(null, out var defaultBaseUrl));
+        Assert.Equal("https://example.test", defaultBaseUrl);
         Assert.Equal(1, Assert.Single(projects.List()).EndpointCount);
         var endpoints = new EndpointRepository(db);
         var migrated = endpoints.Get("legacy-endpoint")!;
@@ -85,7 +88,7 @@ public sealed class DataTests
         Assert.Null(migratedRevision.ChangedBy);
         Assert.True(endpoints.ListRevisions(endpoints.Create("legacy-project", Endpoint("/new")).Id)[0].Id > 100);
         using var context = db.CreateDbContext();
-        Assert.Equal(4, context.Database.GetAppliedMigrations().Count());
+        Assert.Equal(6, context.Database.GetAppliedMigrations().Count());
         Assert.Empty(context.Database.GetPendingMigrations());
         Assert.False(context.Database.HasPendingModelChanges());
         context.Database.OpenConnection();

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Delete, Plus } from '@element-plus/icons-vue'
 import type { ParamDef } from '../types'
+import VariableInput from './VariableInput.vue'
 
 const props = defineProps<{
   modelValue: ParamDef[]
@@ -11,6 +12,7 @@ const props = defineProps<{
   namePlaceholder?: string
   requiredFixed?: boolean
   hideAdd?: boolean
+  variableNames?: string[]
 }>()
 
 function add() {
@@ -56,7 +58,7 @@ function remove(i: number) {
             <el-checkbox v-model="row.required" :disabled="requiredFixed" />
           </td>
           <td>
-            <el-input v-model="row.example" size="small" placeholder="示例值" />
+            <VariableInput v-model="row.example" :names="variableNames" size="small" placeholder="示例值" />
           </td>
           <td>
             <el-input v-model="row.description" size="small" placeholder="说明" />

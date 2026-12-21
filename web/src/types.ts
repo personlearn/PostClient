@@ -1,9 +1,21 @@
+export interface ProjectVariableName {
+  name: string
+  inherited: boolean
+}
+
+export interface ProjectEnvironment {
+  id: string
+  name: string
+  baseUrl: string
+}
+
 export interface Project {
   id: string
   key: string
   name: string
   description?: string
   baseUrl?: string
+  environments?: ProjectEnvironment[]
   createdAt: string
   updatedAt: string
   endpointCount?: number

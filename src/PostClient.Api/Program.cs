@@ -62,6 +62,7 @@ builder.Services.AddMcpServer()
     .WithTools<PostClientTools>();
 
 builder.Services.AddHttpClient("proxy")
+    .RemoveAllLoggers() // Debug URLs may contain interpolated project variable values.
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
     {
         AllowAutoRedirect = true,
@@ -84,6 +85,7 @@ app.UseStaticFiles();
 
 app.MapAuthApi();
 app.MapProjectsApi();
+app.MapProjectVariablesApi();
 app.MapEndpointsApi();
 app.MapCurlApi();
 app.MapExportApi();

@@ -17,6 +17,9 @@ import type { EndpointDetail, Project } from '../types'
 import { canEditEndpoints } from '../session'
 import EndpointForm from '../components/EndpointForm.vue'
 import TryItPanel from '../components/TryItPanel.vue'
+import ProjectEnvironmentSelect from '../components/ProjectEnvironmentSelect.vue'
+import { useProjectEnvironment } from '../projectEnvironment'
+import { useVariableNames } from '../projectVariables'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,6 +27,8 @@ const router = useRouter()
 const loading = ref(true)
 const saving = ref(false)
 const project = ref<Project | null>(null)
+const { environment, baseUrl } = useProjectEnvironment(project)
+const variableNames = useVariableNames(() => project.value?.id ?? '', () => environment.value)
 const endpoint = ref<EndpointDetail | null>(null)
 const groupSuggestions = ref<string[]>([])
 const tagSuggestions = ref<string[]>([])
@@ -193,6 +198,7 @@ async function removeEndpoint() {
         <el-tag v-else size="small" type="info" effect="plain">未保存</el-tag>
       </div>
       <div class="editor-top-actions">
+        <ProjectEnvironmentSelect v-model="environment" :project="project" />
         <el-button @click="cancelEdit">取消</el-button>
         <el-button v-if="endpoint.id" text type="danger" @click="removeEndpoint">
           <el-icon><Delete /></el-icon>删除
@@ -205,7 +211,7 @@ async function removeEndpoint() {
 
     <el-tabs v-model="activeTab" class="editor-tabs">
       <el-tab-pane label="接口定义" name="edit">
-        <EndpointForm :model="endpoint" :group-suggestions="groupSuggestions" :tag-suggestions="tagSuggestions" />
+        <EndpointForm :model="endpoint" :group-suggestions="groupSuggestions" :tag-suggestions="tagSuggestions" :variable-names="variableNames" />
       </el-tab-pane>
 
       <el-tab-pane label="在线调试" name="debug" lazy>
@@ -216,7 +222,7 @@ async function removeEndpoint() {
           title="当前接口尚未保存，调试使用你当前编辑的内容；建议先保存，方便复用并沉淀文档。"
           style="margin-bottom: 12px"
         />
-        <TryItPanel :endpoint="endpoint" :project="project" />
+        <TryItPanel :endpoint="endpoint" :project-id="project.id" :default-base-url="baseUrl" :environment="environment" />
       </el-tab-pane>
 
     </el-tabs>

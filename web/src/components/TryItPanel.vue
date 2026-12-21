@@ -2,10 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Plus, Promotion, RefreshLeft, CopyDocument } from '@element-plus/icons-vue'
-import { errMsg, sendHttpRequest } from '../api'
+import { errMsg, resolveProjectVariables, sendHttpRequest } from '../api'
 import { sendBrowserHttpRequest } from '../browserHttp'
 import { copyText, formatBytes } from '../markdown'
-import type { EndpointDetail, HttpSendResult, Project } from '../types'
+import type { AuthDef, EndpointDetail, HttpSendResult } from '../types'
+import { collectVariables, interpolateJson, replaceVariables, useVariableNames, type Interpolate } from '../projectVariables'
+import VariableInput from './VariableInput.vue'
 
 interface KVRow {
   enabled: boolean
@@ -13,9 +15,11 @@ interface KVRow {
   value: string
 }
 
-const props = defineProps<{ endpoint: EndpointDetail; project?: Project }>()
+const props = defineProps<{ endpoint: EndpointDetail; projectId: string; defaultBaseUrl: string; environment: string }>()
 
-const baseUrl = ref(props.project?.baseUrl || '')
+const names = useVariableNames(() => props.projectId, () => props.environment)
+const baseUrl = ref(props.defaultBaseUrl)
+const auth = ref<AuthDef>({ type: 'none' })
 const pathParams = ref<{ name: string; value: string }[]>([])
 const queryRows = ref<KVRow[]>([])
 const headerRows = ref<KVRow[]>([])
@@ -31,7 +35,7 @@ const resultTab = ref<'body' | 'headers'>('body')
 function init() {
   const ep = props.endpoint
   const req: any = ep.request || {}
-  baseUrl.value = props.project?.baseUrl || ''
+  auth.value = { ...(req.auth ?? { type: 'none' }) }
   pathParams.value = (req.pathParams || []).map((p: any) => ({ name: p.name, value: p.example || '' }))
   queryRows.value = (req.queryParams || []).filter((q: any) => q.name).map((q: any) => ({ enabled: true, name: q.name, value: q.example || '' }))
   headerRows.value = (req.headers || []).filter((h: any) => h.name).map((h: any) => ({ enabled: true, name: h.name, value: h.example || '' }))
@@ -49,25 +53,31 @@ function init() {
   resultTab.value = 'body'
 }
 
-watch(() => [props.endpoint.id, props.endpoint.version, props.project?.id], init, { immediate: true })
+watch(() => [props.endpoint.id, props.endpoint.version], init, { immediate: true })
+watch(() => [props.defaultBaseUrl, props.environment], () => { baseUrl.value = props.defaultBaseUrl })
 
 const bodyType = computed(() => props.endpoint.request?.body?.type || 'none')
-const auth = computed(() => props.endpoint.request?.auth || { type: 'none' })
 const method = computed(() => (props.endpoint.method || 'GET').toUpperCase())
 
-const finalUrl = computed(() => {
-  let path = props.endpoint.path || '/'
-  for (const p of pathParams.value) {
-    if (!p.name) continue
-    path = path.split(`{${p.name}}`).join(p.value !== '' ? encodeURIComponent(p.value) : `{${p.name}}`)
+const unchanged: Interpolate = value => value
+const finalUrl = computed(() => buildUrl(baseUrl.value, props.endpoint.path, pathParams.value, queryRows.value, unchanged))
+
+function buildUrl(base: string, template: string, params: { name: string; value: string }[], query: KVRow[], interpolate: Interpolate) {
+  let path = template || '/'
+  for (const p of params) {
+    if (!p.name || !p.value) continue
+    path = path.split(`{${p.name}}`).join(encodeURIComponent(interpolate(p.value)))
   }
-  const origin = (baseUrl.value || '').trim().replace(/\/+$/, '')
-  const qs = queryRows.value
-    .filter((q) => q.enabled && q.name.trim())
-    .map((q) => `${encodeURIComponent(q.name.trim())}=${encodeURIComponent(q.value ?? '')}`)
-    .join('&')
+  const origin = base.trim().replace(/\/+$/, '')
+  const qs = encodeRows(query, interpolate)
   return origin + (path.startsWith('/') ? path : '/' + path) + (qs ? '?' + qs : '')
-})
+}
+
+function encodeRows(rows: KVRow[], interpolate: Interpolate) {
+  return rows.filter(row => row.enabled && row.name.trim())
+    .map(row => `${encodeURIComponent(row.name.trim())}=${encodeURIComponent(interpolate(row.value ?? ''))}`)
+    .join('&')
+}
 
 function toBase64(str: string): string {
   const bytes = new TextEncoder().encode(str)
@@ -76,18 +86,18 @@ function toBase64(str: string): string {
   return btoa(bin)
 }
 
-function buildHeaders(): { name: string; value: string }[] {
-  const list = headerRows.value.filter((h) => h.enabled && h.name.trim()).map((h) => ({ name: h.name.trim(), value: h.value ?? '' }))
-  const has = (n: string) => list.some((h) => h.name.toLowerCase() === n.toLowerCase())
-  const body = props.endpoint.request?.body
-  if (bodyType.value !== 'none' && body && body.contentType && !has('Content-Type')) {
-    list.push({ name: 'Content-Type', value: body.contentType })
+function buildHeaders(rows: KVRow[], credentials: AuthDef, contentType: string | undefined, interpolate: Interpolate) {
+  const list = rows.filter(h => h.enabled && h.name.trim())
+    .map(h => ({ name: h.name.trim(), value: interpolate(h.value ?? '') }))
+  const has = (name: string) => list.some(h => h.name.toLowerCase() === name.toLowerCase())
+  if (contentType && !has('Content-Type')) list.push({ name: 'Content-Type', value: contentType })
+  if (credentials.type === 'bearer' && !has('Authorization')) {
+    list.push({ name: 'Authorization', value: 'Bearer ' + interpolate(credentials.token ?? '') })
   }
-  if (auth.value.type === 'bearer' && !has('Authorization')) {
-    list.push({ name: 'Authorization', value: 'Bearer ' + (auth.value.token || '') })
-  }
-  if (auth.value.type === 'basic' && !has('Authorization')) {
-    list.push({ name: 'Authorization', value: 'Basic ' + toBase64(`${auth.value.username || ''}:${auth.value.password || ''}`) })
+  if (credentials.type === 'basic' && !has('Authorization')) {
+    const user = interpolate(credentials.username ?? '')
+    const password = interpolate(credentials.password ?? '')
+    list.push({ name: 'Authorization', value: 'Basic ' + toBase64(`${user}:${password}`) })
   }
   return list
 }
@@ -100,35 +110,61 @@ function removeRow(list: KVRow[], i: number) {
 }
 
 async function send() {
-  const url = finalUrl.value.trim()
-  if (!/^https?:\/\//i.test(url)) {
+  if (sending.value) return
+  const preview = finalUrl.value.trim()
+  if (!/^https?:\/\//i.test(preview)) {
     ElMessage.warning('请填写以 http:// 或 https:// 开头的 Base URL（可在项目设置中配置）')
     return
   }
-  if (/\{[^}]+\}/.test(url)) {
+  if (/\{[^}]+\}/.test(preview)) {
     ElMessage.warning('URL 中还有未填写的 Path 参数（{...}）')
     return
   }
-  let body: string | null = null
-  if (method.value !== 'GET' && method.value !== 'HEAD') {
-    if (bodyType.value === 'json' || bodyType.value === 'raw') body = bodyText.value
-    else if (bodyType.value === 'urlencoded') {
-      body = bodyFormRows.value
-        .filter((r) => r.enabled && r.name.trim())
-        .map((r) => `${encodeURIComponent(r.name.trim())}=${encodeURIComponent(r.value ?? '')}`)
-        .join('&')
-    } else if (bodyType.value === 'multipart') {
-      ElMessage.warning('multipart 文件表单暂不支持页面在线发送，请复制 cURL 示例在终端执行')
-      return
+  const requestMethod = method.value
+  const requestBodyType = requestMethod === 'GET' || requestMethod === 'HEAD' ? 'none' : bodyType.value
+  if (requestBodyType === 'multipart') {
+    ElMessage.warning('multipart 文件表单暂不支持页面在线发送，请复制 cURL 示例在终端执行')
+    return
+  }
+
+  const base = baseUrl.value
+  const path = props.endpoint.path
+  const params = pathParams.value.map(row => ({ ...row }))
+  const query = queryRows.value.map(row => ({ ...row }))
+  const headers = headerRows.value.map(row => ({ ...row }))
+  const form = bodyFormRows.value.map(row => ({ ...row }))
+  const text = bodyText.value
+  const credentials = { ...auth.value }
+  const contentType = bodyType.value === 'none' ? undefined : props.endpoint.request?.body?.contentType
+  const { projectId, environment } = props
+  const mode = sendMode.value
+  const cookies = includeCookies.value
+  function buildRequest(interpolate: Interpolate) {
+    let body: string | null = null
+    if (requestBodyType === 'json') body = interpolateJson(text, interpolate)
+    if (requestBodyType === 'raw') body = interpolate(text)
+    if (requestBodyType === 'urlencoded') body = encodeRows(form, interpolate)
+    return {
+      method: requestMethod,
+      url: buildUrl(base, path, params, query, interpolate),
+      headers: buildHeaders(headers, credentials, contentType, interpolate),
+      body,
+      timeoutMs: 30000,
     }
   }
+
   sending.value = true
   result.value = null
-  resultMode.value = sendMode.value
+  resultMode.value = mode
   try {
-    const payload = { method: method.value, url, headers: buildHeaders(), body, timeoutMs: 30000 }
-    result.value = sendMode.value === 'browser'
-      ? await sendBrowserHttpRequest(payload, includeCookies.value)
+    const references = new Set<string>()
+    let payload = buildRequest(collectVariables(references))
+    if (references.size) {
+      const values = await resolveProjectVariables(projectId, environment, [...references])
+      payload = buildRequest(replaceVariables(values))
+    }
+    result.value = mode === 'browser'
+      ? await sendBrowserHttpRequest(payload, cookies)
       : await sendHttpRequest(payload)
     resultTab.value = 'body'
   } catch (e) {
@@ -202,12 +238,26 @@ async function copyBody() {
         </div>
       </div>
 
+      <template v-if="auth.type === 'bearer' || auth.type === 'basic'">
+        <div class="inline-fields" style="margin-top: 10px">
+          <div v-if="auth.type === 'basic'" class="inline-field grow">
+            <label>认证用户名</label>
+            <VariableInput v-model="auth.username" :names="names" placeholder="HTTP Basic 用户名" />
+          </div>
+          <div class="inline-field grow">
+            <label>{{ auth.type === 'bearer' ? 'Bearer Token' : '认证密码' }}</label>
+            <VariableInput v-if="auth.type === 'bearer'" v-model="auth.token" :names="names" password placeholder="填写 Token 或选择变量" />
+            <VariableInput v-else v-model="auth.password" :names="names" password placeholder="填写密码或选择变量" />
+          </div>
+        </div>
+      </template>
+
       <template v-if="pathParams.length">
         <div class="sub-head" style="margin-top: 14px"><span class="sub-title">Path 参数</span></div>
         <div class="tryit-kv">
           <div v-for="p in pathParams" :key="p.name" class="tryit-kv-row">
             <code class="kv-name">{{ p.name }}</code>
-            <el-input v-model="p.value" size="small" placeholder="路径参数值（参与 URL 拼接，会自动编码）" />
+            <VariableInput v-model="p.value" :names="names" size="small" placeholder="路径参数值" />
           </div>
         </div>
       </template>
@@ -229,7 +279,7 @@ async function copyBody() {
           <tr v-for="(q, i) in queryRows" :key="i">
             <td class="center"><el-checkbox v-model="q.enabled" /></td>
             <td><el-input v-model="q.name" size="small" placeholder="参数名" /></td>
-            <td><el-input v-model="q.value" size="small" placeholder="参数值" /></td>
+            <td><VariableInput v-model="q.value" :names="names" size="small" placeholder="参数值" /></td>
             <td class="center"><el-button text type="danger" size="small" @click="removeRow(queryRows, i)"><el-icon><Delete /></el-icon></el-button></td>
           </tr>
         </tbody>
@@ -252,7 +302,7 @@ async function copyBody() {
           <tr v-for="(h, i) in headerRows" :key="i">
             <td class="center"><el-checkbox v-model="h.enabled" /></td>
             <td><el-input v-model="h.name" size="small" placeholder="Header 名称" /></td>
-            <td><el-input v-model="h.value" size="small" placeholder="Header 值" /></td>
+            <td><VariableInput v-model="h.value" :names="names" size="small" placeholder="Header 值" /></td>
             <td class="center"><el-button text type="danger" size="small" @click="removeRow(headerRows, i)"><el-icon><Delete /></el-icon></el-button></td>
           </tr>
         </tbody>
@@ -274,7 +324,7 @@ async function copyBody() {
             <div v-for="(f, i) in bodyFormRows" :key="i" class="tryit-kv-row">
               <el-checkbox v-model="f.enabled" />
               <el-input v-model="f.name" size="small" placeholder="字段名" style="width: 200px" />
-              <el-input v-model="f.value" size="small" placeholder="字段值" />
+              <VariableInput v-model="f.value" :names="names" size="small" placeholder="字段值" />
             </div>
             <div class="field-hint" v-if="!bodyFormRows.length">该接口没有定义表单字段，保存接口后会自动带出。</div>
           </div>

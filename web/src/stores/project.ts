@@ -7,11 +7,13 @@ export const useProjectStore = defineStore('projects', () => {
   const projects = ref<Project[]>([])
   const loading = ref(false)
   const loaded = ref(false)
+  const environments = ref<Record<string, string>>({})
   let generation = 0
 
   function reset() {
     generation++
     projects.value = []
+    environments.value = {}
     loading.value = false
     loaded.value = false
   }
@@ -29,5 +31,5 @@ export const useProjectStore = defineStore('projects', () => {
     }
   }
 
-  return { projects, loading, loaded, load, reset }
+  return { projects, loading, loaded, environments, load, reset }
 })

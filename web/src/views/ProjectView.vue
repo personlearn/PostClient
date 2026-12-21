@@ -29,8 +29,12 @@ import {
 import type { EndpointSummary, ImportResult, Project } from '../types'
 import CurlImportDialog from '../components/CurlImportDialog.vue'
 import ProjectFormDialog from '../components/ProjectFormDialog.vue'
+import ProjectVariablesDialog from '../components/ProjectVariablesDialog.vue'
 import MarkdownView from '../components/MarkdownView.vue'
 import { canEditEndpoints, isAdmin } from '../session'
+
+import ProjectEnvironmentSelect from '../components/ProjectEnvironmentSelect.vue'
+import { useProjectEnvironment } from '../projectEnvironment'
 
 const route = useRoute()
 const router = useRouter()
@@ -39,6 +43,7 @@ const store = useProjectStore()
 const projectId = computed(() => String(route.params.id))
 const editable = computed(() => canEditEndpoints(projectId.value))
 const project = ref<Project | null>(null)
+const { environment } = useProjectEnvironment(project)
 const endpoints = ref<EndpointSummary[]>([])
 const loading = ref(false)
 const activeTab = ref('list')
@@ -52,6 +57,7 @@ const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 
 const curlDialog = ref(false)
 const projectDialog = ref(false)
+const variablesDialog = ref(false)
 
 const maskSecrets = ref(false)
 const projectDoc = ref('')
@@ -145,7 +151,7 @@ async function loadDoc() {
   docLoading.value = true
   projectDoc.value = ''
   try {
-    const doc = await getProjectDoc(id, maskSecrets.value, docTags.value)
+    const doc = await getProjectDoc(id, maskSecrets.value, docTags.value, environment.value || undefined)
     if (request === docRequest && id === projectId.value) projectDoc.value = doc
   } catch (e) {
     if (request === docRequest && id === projectId.value) ElMessage.error(errMsg(e))
@@ -157,7 +163,7 @@ async function loadDoc() {
 watch(activeTab, (t) => {
   if (t === 'doc' && !projectDoc.value) loadDoc()
 })
-watch([maskSecrets, docTags], () => {
+watch([maskSecrets, docTags, environment], () => {
   if (activeTab.value === 'doc') loadDoc()
 })
 
@@ -168,12 +174,14 @@ async function copyDoc() {
 async function download(format: 'md' | 'zip' | 'jsonl') {
   if (!project.value) return
   try {
+    const selected = format === 'jsonl' ? undefined : environment.value || undefined
+    const suffix = selected ? `-${selected.replace(/[<>:"/\\|?*]/g, '_')}` : ''
     const nameMap: Record<string, string> = {
-      md: `${project.value.key}-api.md`,
-      zip: `${project.value.key}-docs.zip`,
+      md: `${project.value.key}${suffix}-api.md`,
+      zip: `${project.value.key}${suffix}-docs.zip`,
       jsonl: `${project.value.key}-endpoints.jsonl`,
     }
-    await downloadProjectExport(projectId.value, format, maskSecrets.value, nameMap[format], docTags.value)
+    await downloadProjectExport(projectId.value, format, maskSecrets.value, nameMap[format], docTags.value, selected)
   } catch (e) {
     ElMessage.error(errMsg(e))
   }
@@ -212,6 +220,8 @@ function onCurlSaved() {
 }
 function onProjectSaved(p: Project) {
   project.value = p
+  if (activeTab.value === 'doc') void loadDoc()
+  else projectDoc.value = ''
   store.load(true)
 }
 
@@ -267,6 +277,7 @@ async function doImport() {
         <p class="page-desc" v-if="project.description">{{ project.description }}</p>
       </div>
       <div class="project-head-actions">
+        <el-button v-if="isAdmin" @click="variablesDialog = true">环境变量</el-button>
         <el-button v-if="isAdmin" @click="projectDialog = true"><el-icon><Edit /></el-icon>编辑项目</el-button>
         <el-button v-if="editable" @click="curlDialog = true"><el-icon><Upload /></el-icon>从 cURL 导入</el-button>
         <el-button v-if="editable" type="primary" @click="newEndpoint"><el-icon><Plus /></el-icon>新建接口</el-button>
@@ -343,6 +354,7 @@ async function doImport() {
 
       <el-tab-pane label="文档与导出" name="doc">
         <div class="toolbar">
+          <ProjectEnvironmentSelect v-model="environment" :project="project" />
           <el-select v-model="docTags" multiple filterable collapse-tags clearable aria-label="筛选文档标签"
             placeholder="按标签筛选文档" style="width: 200px">
             <el-option v-for="label in tags" :key="label" :label="label" :value="label" />
@@ -367,6 +379,7 @@ async function doImport() {
     <CurlImportDialog v-if="editable" v-model="curlDialog" :project-id="project.id" :group-suggestions="groups" :tag-suggestions="tags" @saved="onCurlSaved" />
 
     <!-- 编辑项目 -->
+    <ProjectVariablesDialog v-if="isAdmin && variablesDialog" v-model="variablesDialog" :project="project" />
     <ProjectFormDialog v-if="isAdmin" v-model="projectDialog" :project="project" @saved="onProjectSaved" />
 
     <!-- JSONL 导入 -->

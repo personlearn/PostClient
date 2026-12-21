@@ -36,22 +36,26 @@ public static class EndpointsEndpoints
             repo.Delete(id) ? Results.NoContent() : ApiResults.Error("接口不存在", 404));
 
         // 单个接口的 Markdown 文档
-        app.MapGet("/api/endpoints/{id}/doc", (string id, bool? mask, EndpointRepository repo, ProjectRepository projects) =>
+        app.MapGet("/api/endpoints/{id}/doc", (string id, bool? mask, string? environment, EndpointRepository repo, ProjectRepository projects) =>
         {
             var ep = repo.Get(id);
             if (ep is null) return ApiResults.Error("接口不存在", 404);
             var project = projects.Get(ep.ProjectId);
-            var md = MarkdownExporter.Endpoint(project, ep, 2, new MarkdownOptions { MaskSecrets = mask == true });
+            if (project is null) return ApiResults.Error("项目不存在", 404);
+            if (!project.TryResolveBaseUrl(environment, out var baseUrl)) return ApiResults.Error("项目环境不存在", 400);
+            var md = MarkdownExporter.Endpoint(project, ep, 2, new MarkdownOptions { MaskSecrets = mask == true, BaseUrl = baseUrl });
             return Results.Text(md, "text/markdown; charset=utf-8");
         });
 
         // 单个接口的 cURL 示例
-        app.MapGet("/api/endpoints/{id}/curl", (string id, bool? mask, EndpointRepository repo, ProjectRepository projects) =>
+        app.MapGet("/api/endpoints/{id}/curl", (string id, bool? mask, string? environment, EndpointRepository repo, ProjectRepository projects) =>
         {
             var ep = repo.Get(id);
             if (ep is null) return ApiResults.Error("接口不存在", 404);
             var project = projects.Get(ep.ProjectId);
-            var curl = CurlGenerator.Generate(ep, project?.BaseUrl, mask == true);
+            if (project is null) return ApiResults.Error("项目不存在", 404);
+            if (!project.TryResolveBaseUrl(environment, out var baseUrl)) return ApiResults.Error("项目环境不存在", 400);
+            var curl = CurlGenerator.Generate(ep, baseUrl, mask == true);
             return Results.Ok(new { curl });
         });
 

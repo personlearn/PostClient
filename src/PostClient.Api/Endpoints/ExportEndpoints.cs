@@ -13,21 +13,23 @@ public static class ExportEndpoints
     public static void MapExportApi(this WebApplication app)
     {
         // 整项目 Markdown（用于前端预览）
-        app.MapGet("/api/projects/{id}/doc", (string id, bool? mask, string[]? tags, ProjectRepository projects, EndpointRepository repo) =>
+        app.MapGet("/api/projects/{id}/doc", (string id, bool? mask, string? environment, string[]? tags, ProjectRepository projects, EndpointRepository repo) =>
         {
             var p = projects.Get(id);
             if (p is null) return ApiResults.Error("项目不存在", 404);
-            var md = MarkdownExporter.Project(p, repo.ListDetails(id, tags: tags), new MarkdownOptions { MaskSecrets = mask == true });
+            if (!p.TryResolveBaseUrl(environment, out var baseUrl)) return ApiResults.Error("项目环境不存在", 400);
+            var md = MarkdownExporter.Project(p, repo.ListDetails(id, tags: tags), new MarkdownOptions { MaskSecrets = mask == true, BaseUrl = baseUrl });
             return Results.Text(md, "text/markdown; charset=utf-8");
         });
 
         // 文件下载：md / zip / jsonl
-        app.MapGet("/api/projects/{id}/export", (string id, string? format, bool? mask, string[]? tags, ProjectRepository projects, EndpointRepository repo) =>
+        app.MapGet("/api/projects/{id}/export", (string id, string? format, bool? mask, string? environment, string[]? tags, ProjectRepository projects, EndpointRepository repo) =>
         {
             var p = projects.Get(id);
             if (p is null) return ApiResults.Error("项目不存在", 404);
             var eps = repo.ListDetails(id, tags: tags);
-            var opts = new MarkdownOptions { MaskSecrets = mask == true };
+            if (!p.TryResolveBaseUrl(environment, out var baseUrl)) return ApiResults.Error("项目环境不存在", 400);
+            var opts = new MarkdownOptions { MaskSecrets = mask == true, BaseUrl = baseUrl };
 
             switch ((format ?? "md").Trim().ToLowerInvariant())
             {
@@ -106,7 +108,8 @@ public static class ExportEndpoints
             index.AppendLine();
             if (!string.IsNullOrWhiteSpace(project.Description)) { index.AppendLine(project.Description!.Trim()); index.AppendLine(); }
             index.AppendLine($"- 项目标识：`{project.Key}`");
-            if (!string.IsNullOrWhiteSpace(project.BaseUrl)) index.AppendLine($"- Base URL：`{project.BaseUrl}`");
+            var baseUrl = opts.BaseUrl ?? project.BaseUrl;
+            if (!string.IsNullOrWhiteSpace(baseUrl)) index.AppendLine($"- Base URL：`{baseUrl}`");
             index.AppendLine($"- 接口数量：{endpoints.Count}");
             index.AppendLine($"- 文档生成时间：{DateTimeOffset.Now:yyyy-MM-dd HH:mm}");
             index.AppendLine();

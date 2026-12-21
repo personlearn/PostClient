@@ -62,6 +62,7 @@ public static class AuthRegistration
         var tokens = new JwtTokens(config, users);
         services.AddSingleton(users);
         services.AddSingleton<IPasswordHasher<UserAccount>>(hasher);
+        services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton(setup);
         services.AddSingleton(tokens);
         services.AddSingleton(new StdioToken(stdio ? Environment.GetEnvironmentVariable("POSTCLIENT_MCP_TOKEN") : null));
@@ -118,13 +119,15 @@ public sealed class AccessMiddleware(RequestDelegate next)
             // Route values cover project detail, endpoint listing, export and import.
             var id = ctx.Request.RouteValues["projectId"]?.ToString() ?? ctx.Request.RouteValues["id"]?.ToString();
             var route = (ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText?.TrimEnd('/');
-            var projectMutation = mutation && (route is "/api/projects" or "/api/projects/{id}");
+            var variablesRoute = route is "/api/projects/{projectId}/variables/{name}";
+            var resolvingVariables = ctx.Request.Method == "POST" && route == "/api/projects/{projectId}/variables/resolve";
+            var projectMutation = mutation && (route is "/api/projects" or "/api/projects/{id}" || variablesRoute);
             if (projectMutation && user.Role != "admin")
             {
                 await Reject(ctx, 403, "只有管理员可以管理项目");
                 return;
             }
-            if (id is not null && !await AuthorizeProject(ctx, user, id, mutation)) return;
+            if (id is not null && !await AuthorizeProject(ctx, user, id, mutation && !resolvingVariables)) return;
         }
         if (path.StartsWithSegments("/api/endpoints"))
         {

@@ -2,10 +2,11 @@
 import { computed, watch } from 'vue'
 import type { EndpointDetail, ParamDef } from '../types'
 import ParamTable from './ParamTable.vue'
+import VariableInput from './VariableInput.vue'
 import BodyEditor from './BodyEditor.vue'
 import ResponseEditor from './ResponseEditor.vue'
 
-const props = defineProps<{ model: EndpointDetail; groupSuggestions?: string[]; tagSuggestions?: string[] }>()
+const props = defineProps<{ model: EndpointDetail; groupSuggestions?: string[]; tagSuggestions?: string[]; variableNames?: string[] }>()
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const STATUS_OPTIONS = [
@@ -153,17 +154,17 @@ const authType = computed({
         <template v-if="authType === 'bearer'">
           <div class="inline-field grow">
             <label>Token</label>
-            <el-input v-model="model.request.auth.token" placeholder="仅填 token 本身，发送时自动拼接 Bearer 前缀" />
+            <VariableInput v-model="model.request.auth.token" :names="variableNames" placeholder="填写 Token 或 {token}，发送时自动拼接 Bearer" />
           </div>
         </template>
         <template v-if="authType === 'basic'">
           <div class="inline-field">
             <label>用户名</label>
-            <el-input v-model="model.request.auth.username" style="width: 200px" />
+            <VariableInput v-model="model.request.auth.username" :names="variableNames" />
           </div>
           <div class="inline-field">
             <label>密码</label>
-            <el-input v-model="model.request.auth.password" style="width: 200px" show-password />
+            <VariableInput v-model="model.request.auth.password" :names="variableNames" password />
           </div>
         </template>
       </div>
@@ -171,7 +172,7 @@ const authType = computed({
 
     <section class="form-card">
       <h3 class="section-title">请求头 <span class="section-sub">Headers</span></h3>
-      <ParamTable v-model="model.request.headers" :show-type="false" example-label="示例值" add-label="添加请求头" name-placeholder="Header 名称，如 Authorization" />
+      <ParamTable v-model="model.request.headers" :variable-names="variableNames" :show-type="false" example-label="示例值" add-label="添加请求头" name-placeholder="Header 名称，如 Authorization" />
     </section>
 
     <section class="form-card">

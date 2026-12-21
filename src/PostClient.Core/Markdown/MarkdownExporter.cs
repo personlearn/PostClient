@@ -8,6 +8,7 @@ public sealed class MarkdownOptions
 {
     /// <summary>导出时对 Authorization / Cookie 等敏感请求头脱敏。</summary>
     public bool MaskSecrets { get; set; }
+    public string? BaseUrl { get; init; }
 }
 
 /// <summary>把接口定义渲染为 Markdown 风格的接口文档。</summary>
@@ -71,11 +72,11 @@ public static class MarkdownExporter
             if (req.Auth.Type == "bearer")
             {
                 var token = string.IsNullOrEmpty(req.Auth.Token) ? "<token>" : req.Auth.Token!;
-                sb.AppendLine(options.MaskSecrets ? "- 类型：Bearer Token" : $"- 类型：Bearer Token（示例：`Bearer {token}`）");
+                sb.AppendLine(options.MaskSecrets && !VariableReference.IsReference(token) ? "- 类型：Bearer Token" : $"- 类型：Bearer Token（示例：`Bearer {token}`）");
             }
             else
             {
-                sb.AppendLine(options.MaskSecrets
+                sb.AppendLine(options.MaskSecrets && !VariableReference.IsReference(req.Auth.Password)
                     ? $"- 类型：HTTP Basic（用户名：`{req.Auth.Username}`）"
                     : $"- 类型：HTTP Basic（用户名：`{req.Auth.Username}`，密码：`{req.Auth.Password}`）");
             }
@@ -121,7 +122,7 @@ public static class MarkdownExporter
         sb.AppendLine($"{h2} cURL 示例");
         sb.AppendLine();
         sb.AppendLine("```bash");
-        sb.AppendLine(CurlGenerator.Generate(ep, project?.BaseUrl, options.MaskSecrets));
+        sb.AppendLine(CurlGenerator.Generate(ep, options.BaseUrl ?? project?.BaseUrl, options.MaskSecrets));
         sb.AppendLine("```");
         sb.AppendLine();
         return Normalize(sb);
@@ -139,7 +140,8 @@ public static class MarkdownExporter
             sb.AppendLine();
         }
         sb.AppendLine($"- 项目标识：`{project.Key}`");
-        if (!string.IsNullOrWhiteSpace(project.BaseUrl)) sb.AppendLine($"- Base URL：`{project.BaseUrl}`");
+        var baseUrl = options.BaseUrl ?? project.BaseUrl;
+        if (!string.IsNullOrWhiteSpace(baseUrl)) sb.AppendLine($"- Base URL：`{baseUrl}`");
         sb.AppendLine($"- 接口数量：{endpoints.Count}");
         sb.AppendLine($"- 文档生成时间：{DateTimeOffset.Now:yyyy-MM-dd HH:mm}");
         sb.AppendLine();
@@ -214,7 +216,7 @@ public static class MarkdownExporter
             foreach (var p in items)
             {
                 string example = p.Example ?? "";
-                if (options.MaskSecrets && CurlGenerator.IsSecretHeader(p.Name)) example = "<redacted>";
+                if (options.MaskSecrets && CurlGenerator.IsSecretHeader(p.Name)) example = VariableReference.MaskHeader(example);
                 sb.AppendLine($"| {Cell(p.Name)} | {Cell(p.Type)} | {(p.Required ? "是" : "否")} | {Cell(example)} | {Cell(p.Description)} |");
             }
         }
@@ -225,7 +227,7 @@ public static class MarkdownExporter
             foreach (var p in items)
             {
                 string example = p.Example ?? "";
-                if (options.MaskSecrets && CurlGenerator.IsSecretHeader(p.Name)) example = "<redacted>";
+                if (options.MaskSecrets && CurlGenerator.IsSecretHeader(p.Name)) example = VariableReference.MaskHeader(example);
                 sb.AppendLine($"| {Cell(p.Name)} | {(p.Required ? "是" : "否")} | {Cell(example)} | {Cell(p.Description)} |");
             }
         }

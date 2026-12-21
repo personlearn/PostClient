@@ -138,6 +138,16 @@ dotnet ef database update --project ../PostClient.Data --startup-project . -- --
   - `.jsonl`：`{projectKey}-endpoints.jsonl` 每行一个 `{"projectKey":..,"endpoint":{..}}`
 - 支持 JSONL 导入（`merge` 按「方法 + 路径」新增或更新；`replace` 先清空当前项目），整批在单个事务内完成，任意行失败全部回滚。
 
+### 项目环境
+
+管理员可以在「编辑项目」保留默认 Base URL，并添加有名称的环境及其 Base URL，例如测试、预发布和生产。项目的「文档与导出」可按环境预览和下载 Markdown、ZIP。接口详情和在线调试共用项目的环境选择，调试面板也可以临时修改地址。
+
+项目和接口的文档 API、项目的 Markdown/ZIP 导出以及接口的 cURL API 可传 `environment` 查询参数。MCP 的 `list_projects` 返回 `environments`，`get_project_doc` 可传 `environment` 选择地址。省略环境时使用默认 Base URL。
+
+在项目页点击「环境变量」可维护通用变量，也可以为测试、生产等环境添加或覆盖同名变量。接口定义的 Token 或请求头输入框可从「变量」下拉选择，例如在 Bearer Token 输入框填 `{token}`，或在 Authorization 请求头填 `Bearer {token}`。
+
+配置值加密存放。拥有项目调试权限的成员在发包时可以使用变量值，浏览器发送会在请求时取得所引用的值。文档、导出及 MCP 接口定义使用占位符。发送前会解析认证、请求头、Path/Query 参数的值、表单值、原始请求体和 JSON 字符串值。切换环境会优先取该环境的同名变量，缺少覆盖时取通用值。
+
 ### 在线调试
 
 接口详情页「在线调试」标签页：按接口定义自动带出 Path / Query / Header / 请求体 / 认证，修改 Base URL 后即可发送。默认突出「浏览器发送」，直接使用使用者本机的网络、VPN 和 DNS；可切换「服务器发送」，使用后端服务器的网络环境代发。两种方式均限制 `http`/`https`、默认超时 30s、响应体超过 2MB 截断并标记。不支持页面内发送 multipart 文件表单（可复制 cURL 在终端执行）。
