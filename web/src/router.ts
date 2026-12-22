@@ -9,6 +9,7 @@ const router = createRouter({
     { path: '/login', name: 'login', component: () => import('./views/LoginView.vue') },
     { path: '/users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { admin: true } },
     { path: '/', name: 'projects', component: () => import('./views/ProjectsView.vue') },
+    { path: '/workbench', name: 'workbench', component: () => import('./views/DebugWorkbenchView.vue') },
     { path: '/projects/:id', name: 'project', component: () => import('./views/ProjectView.vue') },
     { path: '/projects/:projectId/endpoints/new', name: 'endpoint-new', component: () => import('./views/EndpointEditorView.vue') },
     { path: '/endpoints/:id', name: 'endpoint-detail', component: () => import('./views/EndpointDetailView.vue') },

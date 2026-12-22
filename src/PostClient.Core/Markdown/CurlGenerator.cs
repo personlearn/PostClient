@@ -8,7 +8,7 @@ public static class CurlGenerator
 {
     private static readonly HashSet<string> SecretHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key", "Api-Key",
+        "Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key", "Api-Key", "X-Signature",
     };
 
     public static bool IsSecretHeader(string name) => SecretHeaders.Contains(name.Trim());

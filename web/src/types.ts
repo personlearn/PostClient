@@ -1,3 +1,5 @@
+import type { PreRequestConfig } from './preRequest'
+
 export interface ProjectVariableName {
   name: string
   inherited: boolean
@@ -51,6 +53,7 @@ export interface RequestDef {
   queryParams: ParamDef[]
   body: RequestBodyDef
   auth: AuthDef
+  preRequest?: PreRequestConfig
 }
 
 export interface ResponseDef {
@@ -87,6 +90,8 @@ export interface EndpointDetail extends EndpointSummary {
 }
 
 export interface CurlParseResult {
+  url?: string
+  rawBody?: string
   ok: boolean
   error?: string
   method: string

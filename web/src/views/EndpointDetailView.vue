@@ -87,6 +87,13 @@ async function copyDoc() {
   if (await copyText(docContent.value)) ElMessage.success('已复制 Markdown 文档')
 }
 
+async function copyPreRequest() {
+  const source = endpoint.value?.request.preRequest?.source
+  if (!source) return
+  if (await copyText(source)) ElMessage.success('已复制 Pre-request 脚本')
+  else ElMessage.warning('复制失败')
+}
+
 async function loadRevisions() {
   const ep = endpoint.value
   if (!ep?.id) {
@@ -180,6 +187,9 @@ watch(activeTab, (t) => {
           <span class="toolbar-spacer"></span>
           <el-button size="small" :disabled="!endpoint.id" :loading="docLoading" @click="loadDoc">
             <el-icon><Refresh /></el-icon>刷新
+          </el-button>
+          <el-button v-if="endpoint.request.preRequest?.enabled" size="small" @click="copyPreRequest">
+            复制脚本
           </el-button>
           <el-button size="small" type="primary" plain :disabled="!docContent" @click="copyDoc">
             <el-icon><CopyDocument /></el-icon>复制 Markdown

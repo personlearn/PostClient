@@ -5,6 +5,7 @@ import { Delete, Plus, Promotion, RefreshLeft, CopyDocument } from '@element-plu
 import { errMsg, resolveProjectVariables, sendHttpRequest } from '../api'
 import { sendBrowserHttpRequest } from '../browserHttp'
 import { copyText, formatBytes } from '../markdown'
+import { prepareScriptedRequest } from '../preRequest'
 import type { AuthDef, EndpointDetail, HttpSendResult } from '../types'
 import { collectVariables, interpolateJson, replaceVariables, useVariableNames, type Interpolate } from '../projectVariables'
 import VariableInput from './VariableInput.vue'
@@ -31,6 +32,9 @@ const includeCookies = ref(false)
 const result = ref<HttpSendResult | null>(null)
 const resultMode = ref<'browser' | 'server'>('browser')
 const resultTab = ref<'body' | 'headers'>('body')
+const scriptConfig = computed(() => props.endpoint.request?.preRequest)
+const scriptLogs = ref<string[]>([])
+const scriptError = ref('')
 
 function init() {
   const ep = props.endpoint
@@ -50,6 +54,8 @@ function init() {
     bodyFormRows.value = (body.fields || []).filter((f: any) => f.name).map((f: any) => ({ enabled: true, name: f.name, value: f.example || '' }))
   }
   result.value = null
+  scriptLogs.value = []
+  scriptError.value = ''
   resultTab.value = 'body'
 }
 
@@ -86,10 +92,10 @@ function toBase64(str: string): string {
   return btoa(bin)
 }
 
-function buildHeaders(rows: KVRow[], credentials: AuthDef, contentType: string | undefined, interpolate: Interpolate) {
-  const list = rows.filter(h => h.enabled && h.name.trim())
+function buildHeaders(rows: KVRow[], credentials: AuthDef, contentType: string | undefined, interpolate: Interpolate, outputHeaders: Set<string>) {
+  const list = rows.filter(h => h.enabled && h.name.trim() && !outputHeaders.has(h.name.trim().toLowerCase()))
     .map(h => ({ name: h.name.trim(), value: interpolate(h.value ?? '') }))
-  const has = (name: string) => list.some(h => h.name.toLowerCase() === name.toLowerCase())
+  const has = (name: string) => outputHeaders.has(name.toLowerCase()) || list.some(h => h.name.toLowerCase() === name.toLowerCase())
   if (contentType && !has('Content-Type')) list.push({ name: 'Content-Type', value: contentType })
   if (credentials.type === 'bearer' && !has('Authorization')) {
     list.push({ name: 'Authorization', value: 'Bearer ' + interpolate(credentials.token ?? '') })
@@ -139,6 +145,9 @@ async function send() {
   const { projectId, environment } = props
   const mode = sendMode.value
   const cookies = includeCookies.value
+  const config = scriptConfig.value
+  const script = config?.enabled ? { ...config, variables: [...config.variables], outputHeaders: [...(config.outputHeaders ?? [])] } : undefined
+  const scriptOutputs = new Set(script?.outputHeaders.map(name => name.toLowerCase()))
   function buildRequest(interpolate: Interpolate) {
     let body: string | null = null
     if (requestBodyType === 'json') body = interpolateJson(text, interpolate)
@@ -147,7 +156,7 @@ async function send() {
     return {
       method: requestMethod,
       url: buildUrl(base, path, params, query, interpolate),
-      headers: buildHeaders(headers, credentials, contentType, interpolate),
+      headers: buildHeaders(headers, credentials, contentType, interpolate, scriptOutputs),
       body,
       timeoutMs: 30000,
     }
@@ -156,19 +165,26 @@ async function send() {
   sending.value = true
   result.value = null
   resultMode.value = mode
+  scriptLogs.value = []
+  scriptError.value = ''
   try {
-    const references = new Set<string>()
+    const references = new Set(script?.variables)
     let payload = buildRequest(collectVariables(references))
-    if (references.size) {
-      const values = await resolveProjectVariables(projectId, environment, [...references])
-      payload = buildRequest(replaceVariables(values))
+    const values = references.size ? await resolveProjectVariables(projectId, environment, [...references]) : undefined
+    if (values) payload = buildRequest(replaceVariables(values))
+    if (script) {
+      const prepared = await prepareScriptedRequest(script, payload, values)
+      scriptLogs.value = prepared.logs
+      if (!prepared.ok) throw new Error(prepared.error)
+      payload.headers = prepared.headers
     }
     result.value = mode === 'browser'
       ? await sendBrowserHttpRequest(payload, cookies)
       : await sendHttpRequest(payload)
     resultTab.value = 'body'
   } catch (e) {
-    ElMessage.error(errMsg(e))
+    if (script) scriptError.value = errMsg(e)
+    else ElMessage.error(errMsg(e))
   } finally {
     sending.value = false
   }
@@ -332,6 +348,12 @@ async function copyBody() {
         <el-alert v-else-if="bodyType === 'multipart'" type="info" :closable="false" title="multipart 文件表单暂不支持页面在线发送，可复制接口的 cURL 示例在终端执行。" />
       </template>
 
+      <div v-if="scriptConfig?.enabled" class="field-hint">发送前会运行接口定义中的 Pre-request 脚本。</div>
+      <el-alert v-if="scriptError" :title="scriptError" type="error" :closable="false" show-icon />
+      <details v-if="scriptLogs.length">
+        <summary>本次脚本日志（{{ scriptLogs.length }}）</summary>
+        <pre class="resp-body mono">{{ scriptLogs.join('\n') }}</pre>
+      </details>
       <div class="send-bar">
         <code class="send-url mono">{{ finalUrl || '请填写 Base URL' }}</code>
         <el-button type="primary" :loading="sending" @click="send">

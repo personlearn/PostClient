@@ -4,6 +4,7 @@ import type { EndpointDetail, ParamDef } from '../types'
 import ParamTable from './ParamTable.vue'
 import VariableInput from './VariableInput.vue'
 import BodyEditor from './BodyEditor.vue'
+import PreRequestEditor from './PreRequestEditor.vue'
 import ResponseEditor from './ResponseEditor.vue'
 
 const props = defineProps<{ model: EndpointDetail; groupSuggestions?: string[]; tagSuggestions?: string[]; variableNames?: string[] }>()
@@ -188,6 +189,11 @@ const authType = computed({
     <section class="form-card">
       <h3 class="section-title">请求体 <span class="section-sub">Body</span></h3>
       <BodyEditor :model="model.request.body" />
+    </section>
+
+    <section class="form-card">
+      <h3 class="section-title">Pre-request 脚本</h3>
+      <PreRequestEditor v-model="model.request.preRequest" :names="variableNames" show-output-headers />
     </section>
 
     <section class="form-card">

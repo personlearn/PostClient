@@ -66,7 +66,8 @@ export const updateEndpoint = (id: string, ep: EndpointDetail) => http.put<Endpo
 export const deleteEndpoint = (id: string) => http.delete(`/endpoints/${id}`)
 
 // ---------------- cURL 解析 ----------------
-export const parseCurl = (curl: string) => http.post<CurlParseResult>('/curl/parse', { curl }).then((r) => r.data)
+export const parseCurl = (curl: string, debug = false) =>
+  http.post<CurlParseResult>('/curl/parse', { curl }, { params: debug ? { debug } : undefined }).then(r => r.data)
 
 // ---------------- 文档与导出 ----------------
 export const getProjectDoc = (id: string, mask = false, tags: string[] = [], environment?: string) =>

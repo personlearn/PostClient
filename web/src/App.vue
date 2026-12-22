@@ -57,6 +57,7 @@ async function copyMcpToken() {
         </div>
         <div v-if="currentUser" class="topbar-actions">
           <el-button text @click="router.push('/')">项目</el-button>
+          <el-button text :type="$route.name === 'workbench' ? 'primary' : 'default'" @click="router.push({ name: 'workbench' })">调试台</el-button>
           <el-button v-if="isAdmin" text @click="router.push('/users')">账户管理</el-button>
           <el-button text @click="copyMcpToken">复制 MCP 令牌</el-button>
           <el-dropdown trigger="click">

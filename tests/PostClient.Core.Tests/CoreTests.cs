@@ -91,6 +91,24 @@ public class CurlParserTests
     }
 
     [Fact]
+    public void DebugRequestPreservesEscapedUrlAndOriginalBody()
+    {
+        const string command = """curl --json '{"id": 9007199254740993}' 'https://example.com/orders%2Fopen?q=hi%20there#section'""";
+        var debug = CurlParser.Parse(command, includeRequest: true);
+        Assert.Equal("https://example.com/orders%2Fopen?q=hi%20there", debug.Url);
+        Assert.Equal("""{"id": 9007199254740993}""", debug.RawBody);
+
+        var get = CurlParser.Parse("curl -G 'https://example.com/search?q=a%20b' --data-urlencode 'x=c d'", includeRequest: true);
+        Assert.Equal("https://example.com/search?q=a%20b&x=c%20d", get.Url);
+        Assert.Null(get.RawBody);
+
+        var legacy = CurlParser.Parse(command);
+        Assert.Equal("/orders/open", legacy.Path);
+        Assert.Null(legacy.Url);
+        Assert.Null(legacy.RawBody);
+    }
+
+    [Fact]
     public void Form_MultipartWithFile()
     {
         var r = CurlParser.Parse("curl https://example.com/upload -F 'name=test' -F 'file=@C:\\tmp\\a.png;type=image/png'");

@@ -78,6 +78,13 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         return rows.Select(row => row.Endpoint).ToList();
     }
 
+    public string? FindId(string projectId, string method, string path)
+    {
+        using var db = factory.CreateDbContext();
+        return db.Endpoints.Where(e => e.ProjectId == projectId && e.Method == method && e.Path == path)
+            .Select(e => e.Id).SingleOrDefault();
+    }
+
     public EndpointDetail Create(string projectId, EndpointDetail input, string? changeNote = null, string? changedBy = null)
     {
         using var db = factory.CreateDbContext();

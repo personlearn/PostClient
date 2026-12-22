@@ -12,6 +12,8 @@ public sealed class CurlParseResult
     public string? Error { get; set; }
     public string Method { get; set; } = "GET";
     public string Path { get; set; } = "/";
+    public string? Url { get; set; }
+    public string? RawBody { get; set; }
     public RequestDef Request { get; set; } = new();
     public List<ResponseDef> Responses { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
@@ -22,7 +24,7 @@ public static class CurlParser
 {
     private static readonly Regex PathParamRx = new(@"\{([^{}/]+)\}", RegexOptions.Compiled);
 
-    public static CurlParseResult Parse(string? curl)
+    public static CurlParseResult Parse(string? curl, bool includeRequest = false)
     {
         if (string.IsNullOrWhiteSpace(curl)) return Fail("请输入 cURL 命令");
 
@@ -234,6 +236,7 @@ public static class CurlParser
 
         // ---- URL → path + query ----
         var path = "/";
+        string? requestUrl = null;
         var queryParams = new List<ParamDef>();
         if (!string.IsNullOrWhiteSpace(url))
         {
@@ -245,6 +248,7 @@ public static class CurlParser
                 path = string.IsNullOrEmpty(uri.AbsolutePath) ? "/" : Uri.UnescapeDataString(uri.AbsolutePath);
                 var q = uri.Query.StartsWith('?') ? uri.Query[1..] : uri.Query;
                 queryParams.AddRange(ParseQueryPairs(q));
+                if (includeRequest) requestUrl = rawUrl.Split('#', 2)[0];
             }
             else warnings.Add($"无法解析 URL：{url}");
         }
@@ -253,7 +257,14 @@ public static class CurlParser
         // -G：把请求体数据挪到查询串
         if (getMode && dataParts.Count > 0)
         {
-            queryParams.AddRange(ParseQueryPairs(string.Join("&", dataParts)));
+            var extraQuery = string.Join("&", dataParts);
+            queryParams.AddRange(ParseQueryPairs(extraQuery));
+            if (requestUrl is not null && extraQuery.Length > 0)
+            {
+                var separator = requestUrl.Contains('?') ? "&" : "?";
+                if (requestUrl.EndsWith('?') || (separator == "&" && requestUrl.EndsWith('&'))) separator = "";
+                requestUrl += separator + extraQuery;
+            }
             dataParts.Clear();
         }
 
@@ -346,6 +357,8 @@ public static class CurlParser
             Ok = true,
             Method = finalMethod,
             Path = path,
+            Url = requestUrl,
+            RawBody = includeRequest && dataParts.Count > 0 ? string.Join("&", dataParts) : null,
             Request = new RequestDef
             {
                 Headers = headers,

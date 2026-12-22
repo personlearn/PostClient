@@ -12,6 +12,9 @@ public static class EndpointRules
 
     private static readonly Regex PathParamRx = new(@"\{([^{}/]+)\}", RegexOptions.Compiled);
 
+    private static readonly Regex ScriptVariableRx = new(@"\A[A-Za-z_][A-Za-z0-9_.-]{0,63}\z", RegexOptions.Compiled);
+    private static readonly Regex HeaderNameRx = new(@"\A[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}\z", RegexOptions.Compiled);
+
     public const int MaxTags = 20;
 
     public static List<string> NormalizeTags(IEnumerable<string>? tags) => tags?
@@ -73,6 +76,11 @@ public static class EndpointRules
 
         ep.Request ??= new RequestDef();
         var req = ep.Request;
+        if (req.PreRequest is { } script)
+        {
+            if (NormalizePreRequest(script) is { } scriptError) return scriptError;
+            if (!script.Enabled && script.Source.Length == 0) req.PreRequest = null;
+        }
         req.Headers = CleanParams(req.Headers, keepEmptyName: false);
         req.PathParams = CleanParams(req.PathParams, keepEmptyName: false);
         req.QueryParams = CleanParams(req.QueryParams, keepEmptyName: false);
@@ -148,6 +156,22 @@ public static class EndpointRules
             responses.Add(r);
         }
         ep.Responses = responses;
+        return null;
+    }
+
+    private static string? NormalizePreRequest(PreRequestDef script)
+    {
+        script.Source ??= "";
+        if (script.Source.Length > 32000) return "Pre-request 脚本最多 32000 个字符";
+        if (script.Enabled && string.IsNullOrWhiteSpace(script.Source)) return "启用 Pre-request 时请填写脚本";
+        script.Variables ??= [];
+        script.OutputHeaders ??= [];
+        if (script.Variables.Count > 100 || script.Variables.Any(name => name is null || !ScriptVariableRx.IsMatch(name)))
+            return "Pre-request 脚本最多可选 100 个有效变量名";
+        if (script.OutputHeaders.Count > 100 || script.OutputHeaders.Any(name => name is null || !HeaderNameRx.IsMatch(name)))
+            return "Pre-request 脚本最多可声明 100 个有效的输出请求头";
+        script.Variables = script.Variables.Distinct(StringComparer.Ordinal).ToList();
+        script.OutputHeaders = script.OutputHeaders.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return null;
     }
 

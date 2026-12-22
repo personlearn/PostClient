@@ -50,10 +50,18 @@ npm run dev        # http://localhost:5173，/api 与 /mcp 代理到 5080
 
 IIS 子应用部署时，将 `/postclient` 等别名添加为「应用程序」，物理路径指向发布目录。前端会自动沿用 IIS 应用路径，根站点和子应用可共用同一份发布产物。重新部署时，先在 `web` 目录执行 `npm ci` 和 `npm run build`，再从仓库根目录运行 `dotnet publish src/PostClient.Api -c Release`，一起更新后端和 `wwwroot`，保留已有的 SQLite 数据和站点配置。
 
-如果 IIS 报 `500.19 / 0x80070021`，提示 `modules` 配置节被锁定，请在管理员 PowerShell 中仅为该站点解锁（将 `postclient` 替换为实际站点名称）：
+如果 IIS 报 `500.19 / 0x80070021`，且错误页「配置源」指向 `<modules>`，需要允许站点的 `web.config` 覆盖 `system.webServer/modules`。在本地开发机上，可以用管理员权限编辑 `%windir%\System32\inetsrv\config\applicationHost.config`，在 `<configSections>` 下找到 `system.webServer` 的 `modules` 声明，将 `overrideModeDefault="Deny"` 改为 `Allow`。现有站点和新建站点会继承此默认设置。
+
+```xml
+<section name="modules" allowDefinition="MachineToApplication" overrideModeDefault="Allow" />
+```
+
+`<system.webServer>` 下原有的 `<modules>…</modules>` 保存已启用的模块，需要保留。如果之前在 `<location path="">` 中额外加了 `<modules />`，只删除那一行。根路径的两份 `modules` 配置会导致 `500.19 / 0x8007000d`。
+
+保存后可用 AppCmd 读取站点的生效配置，将 `postclient` 换成实际站点名称。
 
 ```powershell
-& "$env:windir\System32\inetsrv\appcmd.exe" unlock config postclient /section:system.webServer/modules
+& "$env:windir\System32\inetsrv\appcmd.exe" list config "postclient/" /section:system.webServer/modules
 ```
 
 ---

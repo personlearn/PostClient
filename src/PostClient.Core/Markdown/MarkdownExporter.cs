@@ -92,6 +92,18 @@ public static class MarkdownExporter
         sb.AppendLine();
         AppendBody(sb, req.Body ?? new RequestBodyDef(), options);
 
+        if (req.PreRequest is { Enabled: true, Source.Length: > 0 } script)
+        {
+            sb.AppendLine($"{h2} Pre-request 脚本");
+            sb.AppendLine();
+            sb.AppendLine("在线调试会在发送前运行此脚本。使用下方 cURL 示例时，先按脚本计算所需的请求头。");
+            if (script.Variables.Count > 0) sb.AppendLine($"- 项目变量：{string.Join("、", script.Variables.Select(name => $"`{name}`"))}");
+            if (script.OutputHeaders.Count > 0) sb.AppendLine($"- 输出请求头：{string.Join("、", script.OutputHeaders.Select(name => $"`{EscapeLabel(name)}`"))}");
+            sb.AppendLine();
+            sb.AppendLine(FencedCode("javascript", script.Source));
+            sb.AppendLine();
+        }
+
         // ---- 响应 ----
         sb.AppendLine($"{h2} 响应");
         sb.AppendLine();
@@ -319,7 +331,14 @@ public static class MarkdownExporter
 
     private static string FencedCode(string lang, string content)
     {
-        var fence = content.Contains("```") ? "~~~~" : "```";
+        var fenceLength = 3;
+        var backticks = 0;
+        foreach (var c in content)
+        {
+            backticks = c == '`' ? backticks + 1 : 0;
+            fenceLength = Math.Max(fenceLength, backticks + 1);
+        }
+        var fence = new string('`', fenceLength);
         var trimmed = content.TrimEnd('\n', '\r');
         return $"{fence}{lang}\n{trimmed}\n{fence}";
     }

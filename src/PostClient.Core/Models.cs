@@ -128,6 +128,14 @@ public sealed class AuthDef
     public string? Password { get; set; }
 }
 
+public sealed class PreRequestDef
+{
+    public bool Enabled { get; set; }
+    public string Source { get; set; } = "";
+    public List<string> Variables { get; set; } = [];
+    public List<string> OutputHeaders { get; set; } = [];
+}
+
 public sealed class RequestDef
 {
     public List<ParamDef> Headers { get; set; } = new();
@@ -135,6 +143,7 @@ public sealed class RequestDef
     public List<ParamDef> QueryParams { get; set; } = new();
     public RequestBodyDef Body { get; set; } = new();
     public AuthDef Auth { get; set; } = new();
+    public PreRequestDef? PreRequest { get; set; }
 }
 
 public sealed class ResponseDef

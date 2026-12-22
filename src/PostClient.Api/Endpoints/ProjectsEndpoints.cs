@@ -73,7 +73,11 @@ public static class ProjectsEndpoints
             }
             catch (DuplicateEndpointException ex)
             {
-                return ApiResults.Error($"该接口已存在：{ex.Method} {ex.Path}（同一项目下请求方法 + 路径唯一）", 409);
+                return Results.Conflict(new
+                {
+                    error = $"该接口已存在：{ex.Method} {ex.Path}（同一项目下请求方法 + 路径唯一）",
+                    endpointId = repo.FindId(projectId, ex.Method, ex.Path),
+                });
             }
         });
     }
