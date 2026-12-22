@@ -14,7 +14,7 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221064008_ProjectVariables";
+    public override string LastMigrationId => "20261222095237_ProjectDocuments";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -169,6 +169,138 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("projects");
             });
 
+        modelBuilder.Entity("PostClient.Core.ProjectDocument", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("id");
+
+                b.Property<string>("Content")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("content");
+
+                b.Property<string>("CreatedAt")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("DocumentType")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("document_type");
+
+                b.Property<bool>("IsPinned")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("is_pinned");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("project_id");
+
+                b.Property<string>("Tags")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("tags");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("title");
+
+                b.Property<string>("UpdatedAt")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("updated_at");
+
+                b.Property<string>("UpdatedBy")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("updated_by");
+
+                b.Property<int>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(1)
+                    .HasColumnName("version");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId", "UpdatedAt")
+                    .HasDatabaseName("idx_documents_project_updated");
+
+                b.HasIndex("ProjectId", "IsPinned", "UpdatedAt")
+                    .HasDatabaseName("idx_documents_project_pinned");
+
+                b.ToTable("project_documents");
+            });
+
+        modelBuilder.Entity("PostClient.Core.ProjectDocumentRevision", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("id");
+
+                b.Property<string>("ChangeNote")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("change_note");
+
+                b.Property<string>("ChangedBy")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("changed_by");
+
+                b.Property<string>("Content")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("content");
+
+                b.Property<string>("CreatedAt")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("DocumentId")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("document_id");
+
+                b.Property<string>("DocumentType")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("document_type");
+
+                b.Property<bool>("IsPinned")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("is_pinned");
+
+                b.Property<string>("Tags")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("tags");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("title");
+
+                b.Property<int>("Version")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("version");
+
+                b.HasKey("Id");
+
+                b.HasIndex("DocumentId", "Version")
+                    .HasDatabaseName("idx_document_revisions_document");
+
+                b.ToTable("project_document_revisions");
+            });
+
         modelBuilder.Entity("PostClient.Core.UserAccount", b =>
             {
                 b.Property<string>("Id")
@@ -317,6 +449,18 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
                     .HasDefaultValue(false)
                     .HasColumnName("can_edit");
 
+                b.Property<bool>("CanEditDocuments")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false)
+                    .HasColumnName("can_edit_documents");
+
+                b.Property<bool>("CanViewDocuments")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(false)
+                    .HasColumnName("can_view_documents");
+
                 b.HasKey("UserId", "ProjectId");
 
                 b.HasIndex("ProjectId");
@@ -329,6 +473,24 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("PostClient.Core.Project", null)
                     .WithMany()
                     .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("PostClient.Core.ProjectDocument", b =>
+            {
+                b.HasOne("PostClient.Core.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("PostClient.Core.ProjectDocumentRevision", b =>
+            {
+                b.HasOne("PostClient.Core.ProjectDocument", null)
+                    .WithMany()
+                    .HasForeignKey("DocumentId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

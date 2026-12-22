@@ -69,6 +69,28 @@ export const deleteEndpoint = (id: string) => http.delete(`/endpoints/${id}`)
 export const parseCurl = (curl: string, debug = false) =>
   http.post<CurlParseResult>('/curl/parse', { curl }, { params: debug ? { debug } : undefined }).then(r => r.data)
 
+// ---------------- 项目 Markdown 文档 ----------------
+export interface DocumentWritePayload {
+  title: string
+  documentType: string
+  content: string
+  tags?: string[]
+  isPinned?: boolean
+  version?: number
+  changeNote?: string
+}
+export const listProjectDocuments = (projectId: string, params?: { keyword?: string; documentType?: string; tags?: string[]; pinned?: boolean; page?: number; pageSize?: number }) =>
+  http.get<{ items: import('./types').ProjectDocumentSummary[]; total: number }>(`/projects/${projectId}/documents`, { params, paramsSerializer: { indexes: null } }).then(r => r.data)
+export const getProjectDocument = (id: string) => http.get<import('./types').ProjectDocument>(`/documents/${id}`).then(r => r.data)
+export const createProjectDocument = (projectId: string, input: DocumentWritePayload) => http.post<import('./types').ProjectDocument>(`/projects/${projectId}/documents`, input).then(r => r.data)
+export const updateProjectDocument = (id: string, input: DocumentWritePayload) => http.put<import('./types').ProjectDocument>(`/documents/${id}`, input).then(r => r.data)
+export const deleteProjectDocument = (id: string) => http.delete(`/documents/${id}`)
+export const pinProjectDocument = (id: string, version: number, pinned: boolean) => http.post<import('./types').ProjectDocument>(`/documents/${id}/pin`, { version, isPinned: pinned }).then(r => r.data)
+export const listProjectDocumentRevisions = (id: string) => http.get<import('./types').ProjectDocumentRevision[]>(`/documents/${id}/revisions`).then(r => r.data)
+export const getProjectDocumentRevision = (id: string, revisionId: number) => http.get<import('./types').ProjectDocument>(`/documents/${id}/revisions/${revisionId}`).then(r => r.data)
+export const restoreProjectDocumentRevision = (id: string, revisionId: number, version: number) => http.post<import('./types').ProjectDocument>(`/documents/${id}/revisions/${revisionId}/restore`, { version }).then(r => r.data)
+export const listProjectTags = (projectId: string) => http.get<string[]>(`/projects/${projectId}/tags`).then(r => r.data)
+
 // ---------------- 文档与导出 ----------------
 export const getProjectDoc = (id: string, mask = false, tags: string[] = [], environment?: string) =>
   http.get(`/projects/${id}/doc`, { params: { mask, tags, environment }, paramsSerializer: { indexes: null }, responseType: 'text', transformResponse: [(d) => d] }).then((r) => r.data as string)

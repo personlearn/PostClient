@@ -44,6 +44,7 @@ builder.Services.AddSingleton(db);
 builder.Services.AddSingleton<IDbContextFactory<PostClientDbContext>>(db);
 builder.Services.AddSingleton<ProjectRepository>();
 builder.Services.AddSingleton<EndpointRepository>();
+        builder.Services.AddSingleton<ProjectDocumentRepository>();
 builder.Services.AddPostClientAuth(builder.Configuration, db);
 builder.Services.AddRateLimiter(options =>
 {
@@ -86,6 +87,7 @@ app.UseStaticFiles();
 app.MapAuthApi();
 app.MapProjectsApi();
 app.MapProjectVariablesApi();
+app.MapProjectDocumentsApi();
 app.MapEndpointsApi();
 app.MapCurlApi();
 app.MapExportApi();

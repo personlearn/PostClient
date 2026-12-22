@@ -208,7 +208,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         });
 
     private static IOrderedQueryable<EndpointDetail> Order(IQueryable<EndpointDetail> query) =>
-        query.OrderBy(e => EF.Functions.Collate(e.Tag ?? "", "NOCASE")).ThenBy(e => e.SortOrder).ThenBy(e => e.Path).ThenBy(e => e.Method);
+        query.OrderByDescending(e => e.UpdatedAt).ThenByDescending(e => e.CreatedAt).ThenBy(e => EF.Functions.Collate(e.Tag ?? "", "NOCASE")).ThenBy(e => e.SortOrder).ThenBy(e => e.Path).ThenBy(e => e.Method);
 
     private static IQueryable<EndpointDetail> FilterTags(IQueryable<EndpointDetail> query, IEnumerable<string>? tags)
     {

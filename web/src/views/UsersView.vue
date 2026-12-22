@@ -14,7 +14,7 @@ const loading = ref(false)
 const saving = ref(false)
 const visible = ref(false)
 const editing = ref<UserAccount | null>(null)
-const form = reactive<SaveUserInput>({ username: '', password: '', role: 'user', enabled: true, projectIds: [], editableProjectIds: [] })
+const form = reactive<SaveUserInput>({ username: '', password: '', role: 'user', enabled: true, projectIds: [], editableProjectIds: [], documentProjectIds: [], editableDocumentProjectIds: [] })
 const protectedAdmin = computed(() => editing.value?.username === 'superadmin')
 const self = computed(() => editing.value?.id === currentUser.value?.id)
 const projectNames = computed(() => new Map(projects.value.map(p => [p.id, p.name])))
@@ -28,7 +28,7 @@ async function load() {
 onMounted(load)
 function open(user: UserAccount | null) {
   editing.value = user
-  Object.assign(form, { username: user?.username ?? '', password: '', role: user?.role ?? 'user', enabled: user?.enabled ?? true, projectIds: [...(user?.projectIds ?? [])], editableProjectIds: [...(user?.editableProjectIds ?? [])] })
+  Object.assign(form, { username: user?.username ?? '', password: '', role: user?.role ?? 'user', enabled: user?.enabled ?? true, projectIds: [...(user?.projectIds ?? [])], editableProjectIds: [...(user?.editableProjectIds ?? [])], documentProjectIds: [...(user?.documentProjectIds ?? [])], editableDocumentProjectIds: [...(user?.editableDocumentProjectIds ?? [])] })
   visible.value = true
 }
 function setProjectAccess(projectId: string, checked: boolean) {
@@ -36,7 +36,22 @@ function setProjectAccess(projectId: string, checked: boolean) {
   else {
     form.projectIds = form.projectIds.filter(id => id !== projectId)
     form.editableProjectIds = form.editableProjectIds.filter(id => id !== projectId)
+    form.documentProjectIds = form.documentProjectIds.filter(id => id !== projectId)
+    form.editableDocumentProjectIds = form.editableDocumentProjectIds.filter(id => id !== projectId)
   }
+}
+function setDocumentAccess(projectId: string, checked: boolean) {
+  if (!form.projectIds.includes(projectId)) return
+  if (checked) form.documentProjectIds.push(projectId)
+  else {
+    form.documentProjectIds = form.documentProjectIds.filter(id => id !== projectId)
+    form.editableDocumentProjectIds = form.editableDocumentProjectIds.filter(id => id !== projectId)
+  }
+}
+function setDocumentEdit(projectId: string, checked: boolean) {
+  if (!form.documentProjectIds.includes(projectId)) return
+  if (checked) form.editableDocumentProjectIds.push(projectId)
+  else form.editableDocumentProjectIds = form.editableDocumentProjectIds.filter(id => id !== projectId)
 }
 function setProjectEdit(projectId: string, checked: boolean) {
   if (!form.projectIds.includes(projectId)) return
@@ -54,6 +69,8 @@ async function submit() {
       username: form.username.trim(),
       projectIds: form.role === 'admin' ? [] : [...form.projectIds],
       editableProjectIds: form.role === 'admin' ? [] : [...form.editableProjectIds],
+      documentProjectIds: form.role === 'admin' ? [] : [...form.documentProjectIds],
+      editableDocumentProjectIds: form.role === 'admin' ? [] : [...form.editableDocumentProjectIds],
     })
     const changedSelf = self.value
     visible.value = false
@@ -75,7 +92,7 @@ async function remove(user: UserAccount) {
 <template>
   <div>
     <div class="page-head">
-      <div><h1 class="page-title">账户管理</h1><p class="page-desc">普通账户按项目授予查看、调试和接口编辑权限。管理员拥有全部权限。</p></div>
+      <div><h1 class="page-title">账户管理</h1><p class="page-desc">普通账户按项目分别授予接口和文档权限。管理员拥有全部权限。</p></div>
       <el-button type="primary" @click="open(null)">创建账户</el-button>
     </div>
     <el-table :data="users" v-loading="loading" empty-text="暂无账户">
@@ -112,6 +129,10 @@ async function remove(user: UserAccount) {
                 @change="setProjectAccess(p.id, $event === true)">查看和调试</el-checkbox>
               <el-checkbox :model-value="form.editableProjectIds.includes(p.id)" :disabled="!form.projectIds.includes(p.id)"
                 :aria-label="`${p.name} 编辑接口`" @change="setProjectEdit(p.id, $event === true)">编辑接口</el-checkbox>
+              <el-checkbox :model-value="form.documentProjectIds.includes(p.id)" :disabled="!form.projectIds.includes(p.id)"
+                :aria-label="`${p.name} 查看文档`" @change="setDocumentAccess(p.id, $event === true)">查看文档</el-checkbox>
+              <el-checkbox :model-value="form.editableDocumentProjectIds.includes(p.id)" :disabled="!form.documentProjectIds.includes(p.id)"
+                :aria-label="`${p.name} 编辑文档`" @change="setDocumentEdit(p.id, $event === true)">编辑文档</el-checkbox>
             </div>
             <span v-if="!projects.length">暂无项目，请先创建项目。</span>
             <p v-else class="permission-hint">编辑接口包含新建、修改、删除、导入和恢复历史版本。</p>
@@ -125,7 +146,7 @@ async function remove(user: UserAccount) {
 
 <style scoped>
 .project-options { width:100%; max-height:280px; overflow:auto; }
-.project-permission-row { display:grid; grid-template-columns:minmax(0, 1fr) auto auto; align-items:center; gap:12px; padding:4px 0; }
+.project-permission-row { display:grid; grid-template-columns:minmax(0, 1fr) repeat(4, auto); align-items:center; gap:12px; padding:4px 0; }
 .project-permission-row strong { overflow-wrap:anywhere; }
 .project-permission-row :deep(.el-checkbox) { margin-right:0; }
 .project-permission-tag { margin:2px 6px 2px 0; }

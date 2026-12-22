@@ -15,6 +15,8 @@ public sealed class UserProject
     public string UserId { get; set; } = "";
     public string ProjectId { get; set; } = "";
     public bool CanEdit { get; set; }
+    public bool CanViewDocuments { get; set; }
+    public bool CanEditDocuments { get; set; }
 }
 
 public sealed class ProjectVariable
@@ -42,6 +44,8 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
     public DbSet<ProjectVariable> ProjectVariables => Set<ProjectVariable>();
     public DbSet<EndpointDetail> Endpoints => Set<EndpointDetail>();
     public DbSet<EndpointRevision> EndpointRevisions => Set<EndpointRevision>();
+    public DbSet<ProjectDocument> ProjectDocuments => Set<ProjectDocument>();
+    public DbSet<ProjectDocumentRevision> ProjectDocumentRevisions => Set<ProjectDocumentRevision>();
     public DbSet<UserAccount> Users => Set<UserAccount>();
     public DbSet<UserProject> UserProjects => Set<UserProject>();
     public DbSet<AuthSetting> AuthSettings => Set<AuthSetting>();
@@ -74,10 +78,14 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
         users.Property(u => u.Enabled).HasDefaultValue(true);
         users.Ignore(u => u.ProjectIds);
         users.Ignore(u => u.EditableProjectIds);
+        users.Ignore(u => u.DocumentProjectIds);
+        users.Ignore(u => u.EditableDocumentProjectIds);
 
         var assignments = model.Entity<UserProject>();
         assignments.ToTable("user_projects");
         assignments.Property(p => p.CanEdit).HasDefaultValue(false);
+        assignments.Property(p => p.CanViewDocuments).HasDefaultValue(false);
+        assignments.Property(p => p.CanEditDocuments).HasDefaultValue(false);
         assignments.HasKey(p => new { p.UserId, p.ProjectId });
         assignments.HasOne<UserAccount>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Cascade);
         assignments.HasOne<Project>().WithMany().HasForeignKey(p => p.ProjectId).OnDelete(DeleteBehavior.Cascade);
@@ -118,6 +126,32 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
         revisions.HasOne<EndpointDetail>().WithMany().HasForeignKey(r => r.EndpointId).OnDelete(DeleteBehavior.Cascade);
         revisions.HasIndex(r => new { r.EndpointId, r.Version }).HasDatabaseName("idx_revisions_endpoint");
 
+        var documents = model.Entity<ProjectDocument>();
+        documents.ToTable("project_documents");
+        documents.Ignore(d => d.ChangeNote);
+        documents.HasKey(d => d.Id);
+        documents.HasOne<Project>().WithMany().HasForeignKey(d => d.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        documents.Property(d => d.Version).IsConcurrencyToken().HasDefaultValue(1);
+        documents.Property(d => d.Tags).HasColumnName("tags_json")
+            .HasConversion(value => JsonDefaults.Serialize(value), value => JsonDefaults.Deserialize<List<string>>(value) ?? new List<string>())
+            .Metadata.SetValueComparer(new ValueComparer<List<string>>(
+                (a, b) => JsonDefaults.Serialize(a) == JsonDefaults.Serialize(b),
+                value => JsonDefaults.Serialize(value).GetHashCode(),
+                value => value.ToList()));
+        documents.HasIndex(d => new { d.ProjectId, d.UpdatedAt }).HasDatabaseName("idx_documents_project_updated");
+        documents.HasIndex(d => new { d.ProjectId, d.IsPinned, d.UpdatedAt }).HasDatabaseName("idx_documents_project_pinned");
+
+        var documentRevisions = model.Entity<ProjectDocumentRevision>();
+        documentRevisions.ToTable("project_document_revisions");
+        documentRevisions.HasKey(r => r.Id);
+        documentRevisions.HasOne<ProjectDocument>().WithMany().HasForeignKey(r => r.DocumentId).OnDelete(DeleteBehavior.Cascade);
+        documentRevisions.Property(r => r.Tags).HasColumnName("tags_json")
+            .HasConversion(value => JsonDefaults.Serialize(value), value => JsonDefaults.Deserialize<List<string>>(value) ?? new List<string>())
+            .Metadata.SetValueComparer(new ValueComparer<List<string>>(
+                (a, b) => JsonDefaults.Serialize(a) == JsonDefaults.Serialize(b),
+                value => JsonDefaults.Serialize(value).GetHashCode(),
+                value => value.ToList()));
+        documentRevisions.HasIndex(r => new { r.DocumentId, r.Version }).HasDatabaseName("idx_document_revisions_document");
         // Match the existing SQLite names; JSON columns keep their explicit names above.
         foreach (var entity in model.Model.GetEntityTypes())
         foreach (var property in entity.GetProperties())

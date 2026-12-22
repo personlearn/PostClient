@@ -31,7 +31,7 @@ import CurlImportDialog from '../components/CurlImportDialog.vue'
 import ProjectFormDialog from '../components/ProjectFormDialog.vue'
 import ProjectVariablesDialog from '../components/ProjectVariablesDialog.vue'
 import MarkdownView from '../components/MarkdownView.vue'
-import { canEditEndpoints, isAdmin } from '../session'
+import { canEditEndpoints, canViewDocuments, isAdmin } from '../session'
 
 import ProjectEnvironmentSelect from '../components/ProjectEnvironmentSelect.vue'
 import { useProjectEnvironment } from '../projectEnvironment'
@@ -42,6 +42,7 @@ const store = useProjectStore()
 
 const projectId = computed(() => String(route.params.id))
 const editable = computed(() => canEditEndpoints(projectId.value))
+const documentsVisible = computed(() => canViewDocuments(projectId.value))
 const project = ref<Project | null>(null)
 const { environment } = useProjectEnvironment(project)
 const endpoints = ref<EndpointSummary[]>([])
@@ -281,6 +282,7 @@ async function doImport() {
         <el-button v-if="isAdmin" @click="projectDialog = true"><el-icon><Edit /></el-icon>编辑项目</el-button>
         <el-button v-if="editable" @click="curlDialog = true"><el-icon><Upload /></el-icon>从 cURL 导入</el-button>
         <el-button v-if="editable" type="primary" @click="newEndpoint"><el-icon><Plus /></el-icon>新建接口</el-button>
+        <el-button v-if="documentsVisible" @click="router.push({ name: 'documents', params: { projectId: projectId } })"><el-icon><Document /></el-icon>文档管理</el-button>
       </div>
     </div>
 

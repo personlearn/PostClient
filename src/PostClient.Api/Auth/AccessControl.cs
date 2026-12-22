@@ -30,7 +30,9 @@ public sealed class AccessControl(IHttpContextAccessor context, UserRepository u
     }
 
     public bool CanAccess(string projectId) => CanAccess(Current, projectId);
+    public bool CanAccessDocuments(string projectId) => CanAccessDocuments(Current, projectId);
     public string? GetEndpointEditDenial(string projectId) => GetProjectDenial(Current, projectId, mutation: true);
+    public string? GetDocumentDenial(string projectId, bool mutation) => GetDocumentDenial(Current, projectId, mutation);
 
     internal static bool CanAccess(UserAccount? user, string projectId) =>
         user is not null && (user.Role == "admin" || user.ProjectIds.Contains(projectId, StringComparer.Ordinal));
@@ -40,6 +42,17 @@ public sealed class AccessControl(IHttpContextAccessor context, UserRepository u
         if (!CanAccess(user, projectId)) return "无权访问此项目";
         if (mutation && user!.Role != "admin" && !user.EditableProjectIds.Contains(projectId, StringComparer.Ordinal))
             return "没有此项目的接口编辑权限";
+        return null;
+    }
+
+    internal static bool CanAccessDocuments(UserAccount? user, string projectId) =>
+        user is not null && (user.Role == "admin" || user.DocumentProjectIds.Contains(projectId, StringComparer.Ordinal));
+
+    internal static string? GetDocumentDenial(UserAccount? user, string projectId, bool mutation)
+    {
+        if (!CanAccessDocuments(user, projectId)) return "没有此项目的文档查看权限";
+        if (mutation && user!.Role != "admin" && !user.EditableDocumentProjectIds.Contains(projectId, StringComparer.Ordinal))
+            return "没有此项目的文档编辑权限";
         return null;
     }
 }
@@ -87,7 +100,7 @@ public static class AuthRegistration
 
 public sealed class AccessMiddleware(RequestDelegate next)
 {
-    public async Task InvokeAsync(HttpContext ctx, AccessControl access, EndpointRepository endpoints)
+    public async Task InvokeAsync(HttpContext ctx, AccessControl access, EndpointRepository endpoints, ProjectDocumentRepository documents)
     {
         var path = ctx.Request.Path;
         if (!path.StartsWithSegments("/api") && !path.StartsWithSegments("/mcp"))
@@ -121,13 +134,26 @@ public sealed class AccessMiddleware(RequestDelegate next)
             var route = (ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText?.TrimEnd('/');
             var variablesRoute = route is "/api/projects/{projectId}/variables/{name}";
             var resolvingVariables = ctx.Request.Method == "POST" && route == "/api/projects/{projectId}/variables/resolve";
+            var documentsRoute = route?.Contains("/documents", StringComparison.Ordinal) == true;
             var projectMutation = mutation && (route is "/api/projects" or "/api/projects/{id}" || variablesRoute);
+            if (documentsRoute)
+            {
+                if (id is not null && !await AuthorizeDocuments(ctx, user, id, mutation)) return;
+                await next(ctx);
+                return;
+            }
             if (projectMutation && user.Role != "admin")
             {
                 await Reject(ctx, 403, "只有管理员可以管理项目");
                 return;
             }
             if (id is not null && !await AuthorizeProject(ctx, user, id, mutation && !resolvingVariables)) return;
+        }
+        if (path.StartsWithSegments("/api/documents"))
+        {
+            var id = ctx.Request.RouteValues["id"]?.ToString();
+            if (id is not null && documents.Get(id) is { } document &&
+                !await AuthorizeDocuments(ctx, user, document.ProjectId, mutation)) return;
         }
         if (path.StartsWithSegments("/api/endpoints"))
         {
@@ -136,6 +162,13 @@ public sealed class AccessMiddleware(RequestDelegate next)
                 !await AuthorizeProject(ctx, user, endpoint.ProjectId, mutation)) return;
         }
         await next(ctx);
+    }
+
+    private static async Task<bool> AuthorizeDocuments(HttpContext ctx, UserAccount user, string projectId, bool mutation)
+    {
+        if (AccessControl.GetDocumentDenial(user, projectId, mutation) is not { } error) return true;
+        await Reject(ctx, 403, error);
+        return false;
     }
 
     private static async Task<bool> AuthorizeProject(HttpContext ctx, UserAccount user, string projectId, bool mutation)

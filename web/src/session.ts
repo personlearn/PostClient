@@ -7,6 +7,8 @@ export interface UserAccount {
   enabled: boolean
   projectIds: string[]
   editableProjectIds: string[]
+  documentProjectIds: string[]
+  editableDocumentProjectIds: string[]
   createdAt: string
 }
 
@@ -15,6 +17,10 @@ export const currentUser = ref<UserAccount | null>(null)
 export const isAdmin = computed(() => currentUser.value?.role === 'admin')
 export const canEditEndpoints = (projectId: string) =>
   isAdmin.value || currentUser.value?.editableProjectIds?.includes(projectId) === true
+export const canViewDocuments = (projectId: string) =>
+  isAdmin.value || currentUser.value?.documentProjectIds?.includes(projectId) === true
+export const canEditDocuments = (projectId: string) =>
+  isAdmin.value || currentUser.value?.editableDocumentProjectIds?.includes(projectId) === true
 export const getToken = () => sessionStorage.getItem(TOKEN_KEY)
 export function setSession(token: string, user: UserAccount) {
   sessionStorage.setItem(TOKEN_KEY, token)

@@ -8,7 +8,7 @@ namespace PostClient.Api.Endpoints;
 
 public sealed record LoginInput(string Username, string Password);
 public sealed record ChangePasswordInput(string CurrentPassword, string NewPassword);
-public sealed record SaveUserInput(string Username, string? Password, string Role, bool Enabled, List<string>? ProjectIds, List<string>? EditableProjectIds = null);
+public sealed record SaveUserInput(string Username, string? Password, string Role, bool Enabled, List<string>? ProjectIds, List<string>? EditableProjectIds = null, List<string>? DocumentProjectIds = null, List<string>? EditableDocumentProjectIds = null);
 
 public static class AuthEndpoints
 {
@@ -55,6 +55,8 @@ public static class AuthEndpoints
                 Id = IdGen.NewId(), Username = input.Username.Trim(), Role = input.Role, Enabled = input.Enabled,
                 ProjectIds = input.Role == "admin" ? [] : input.ProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [],
                 EditableProjectIds = input.Role == "admin" ? [] : input.EditableProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [],
+                DocumentProjectIds = input.Role == "admin" ? [] : input.DocumentProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [],
+                EditableDocumentProjectIds = input.Role == "admin" ? [] : input.EditableDocumentProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [],
                 CreatedAt = Clock.NowIso(), TokenVersion = Guid.NewGuid().ToString("N"),
             };
             user.PasswordHash = hasher.HashPassword(user, input.Password!);
@@ -75,6 +77,8 @@ public static class AuthEndpoints
             user.Username = input.Username.Trim(); user.Role = input.Role; user.Enabled = input.Enabled;
             user.ProjectIds = input.Role == "admin" ? [] : input.ProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [];
             user.EditableProjectIds = input.Role == "admin" ? [] : input.EditableProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [];
+            user.DocumentProjectIds = input.Role == "admin" ? [] : input.DocumentProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [];
+            user.EditableDocumentProjectIds = input.Role == "admin" ? [] : input.EditableDocumentProjectIds?.Distinct(StringComparer.Ordinal).ToList() ?? [];
             if (!string.IsNullOrEmpty(input.Password)) user.PasswordHash = hasher.HashPassword(user, input.Password);
             user.TokenVersion = Guid.NewGuid().ToString("N");
             try { users.Update(user); }

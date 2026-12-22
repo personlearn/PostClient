@@ -11,6 +11,8 @@ public sealed class UserAccount
     public string CreatedAt { get; set; } = "";
     public List<string> ProjectIds { get; set; } = [];
     public List<string> EditableProjectIds { get; set; } = [];
+    public List<string> DocumentProjectIds { get; set; } = [];
+    public List<string> EditableDocumentProjectIds { get; set; } = [];
     [JsonIgnore] public string PasswordHash { get; set; } = "";
     [JsonIgnore] public string TokenVersion { get; set; } = "";
 }

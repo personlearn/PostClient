@@ -101,6 +101,39 @@ export interface CurlParseResult {
   warnings: string[]
 }
 
+export interface ProjectDocumentSummary {
+  id: string
+  projectId: string
+  title: string
+  documentType: string
+  tags: string[]
+  isPinned: boolean
+  version: number
+  createdAt: string
+  updatedAt: string
+  createdBy?: string
+  updatedBy?: string
+}
+
+export interface ProjectDocument extends ProjectDocumentSummary {
+  content: string
+  changeNote?: string
+}
+
+export interface ProjectDocumentRevision {
+  id: number
+  documentId: string
+  version: number
+  title: string
+  documentType: string
+  content: string
+  tags: string[]
+  isPinned: boolean
+  changeNote?: string
+  changedBy?: string
+  createdAt: string
+}
+
 export interface RevisionInfo {
   id: number
   version: number

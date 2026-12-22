@@ -64,6 +64,51 @@ public sealed class Project
         Environments?.Find(item => item.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
 }
 
+public sealed class ProjectDocument
+{
+    public string Id { get; set; } = "";
+    public string ProjectId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string DocumentType { get; set; } = "other";
+    public string Content { get; set; } = "";
+    public List<string> Tags { get; set; } = [];
+    public bool IsPinned { get; set; }
+    public int Version { get; set; } = 1;
+    public string CreatedAt { get; set; } = "";
+    public string UpdatedAt { get; set; } = "";
+    public string? CreatedBy { get; set; }
+    public string? UpdatedBy { get; set; }
+    public string? ChangeNote { get; set; }
+}
+
+public sealed class ProjectDocumentSummary
+{
+    public string Id { get; set; } = "";
+    public string ProjectId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string DocumentType { get; set; } = "other";
+    public List<string> Tags { get; set; } = [];
+    public bool IsPinned { get; set; }
+    public int Version { get; set; } = 1;
+    public string CreatedAt { get; set; } = "";
+    public string UpdatedAt { get; set; } = "";
+    public string? CreatedBy { get; set; }
+    public string? UpdatedBy { get; set; }
+}
+public sealed class ProjectDocumentRevision
+{
+    public long Id { get; set; }
+    public string DocumentId { get; set; } = "";
+    public int Version { get; set; }
+    public string Title { get; set; } = "";
+    public string DocumentType { get; set; } = "other";
+    public string Content { get; set; } = "";
+    public List<string> Tags { get; set; } = [];
+    public bool IsPinned { get; set; }
+    public string? ChangeNote { get; set; }
+    public string? ChangedBy { get; set; }
+    public string CreatedAt { get; set; } = "";
+}
 public class EndpointSummary
 {
     public string Id { get; set; } = "";

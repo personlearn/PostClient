@@ -118,10 +118,13 @@ public sealed class UserRepository(IDbContextFactory<PostClientDbContext> factor
     {
         db.UserProjects.Where(p => p.UserId == user.Id).ExecuteDelete();
         var editable = user.EditableProjectIds.ToHashSet(StringComparer.Ordinal);
+        var documentView = user.DocumentProjectIds.ToHashSet(StringComparer.Ordinal);
+        var documentEdit = user.EditableDocumentProjectIds.ToHashSet(StringComparer.Ordinal);
         db.UserProjects.AddRange(user.ProjectIds.Distinct(StringComparer.Ordinal)
             .Select(projectId => new UserProject
             {
                 UserId = user.Id, ProjectId = projectId, CanEdit = editable.Contains(projectId),
+                CanViewDocuments = documentView.Contains(projectId), CanEditDocuments = documentEdit.Contains(projectId),
             }));
     }
 
@@ -136,5 +139,7 @@ public sealed class UserRepository(IDbContextFactory<PostClientDbContext> factor
     {
         user.ProjectIds = assignments.Select(p => p.ProjectId).ToList();
         user.EditableProjectIds = assignments.Where(p => p.CanEdit).Select(p => p.ProjectId).ToList();
+        user.DocumentProjectIds = assignments.Where(p => p.CanViewDocuments || p.CanEditDocuments).Select(p => p.ProjectId).ToList();
+        user.EditableDocumentProjectIds = assignments.Where(p => p.CanEditDocuments).Select(p => p.ProjectId).ToList();
     }
 }

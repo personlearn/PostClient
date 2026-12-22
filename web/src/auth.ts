@@ -29,6 +29,8 @@ export interface SaveUserInput {
   enabled: boolean
   projectIds: string[]
   editableProjectIds: string[]
+  documentProjectIds: string[]
+  editableDocumentProjectIds: string[]
 }
 export const listUsers = () => http.get<UserAccount[]>('/users').then(r => r.data)
 export const saveUser = (id: string | null, input: SaveUserInput) => id

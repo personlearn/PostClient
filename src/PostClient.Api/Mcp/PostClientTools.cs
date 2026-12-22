@@ -29,11 +29,13 @@ public sealed partial class PostClientTools
     private readonly ProjectRepository _projects;
     private readonly EndpointRepository _endpoints;
     private readonly AccessControl _access;
+    private readonly ProjectDocumentRepository _documents;
 
-    public PostClientTools(ProjectRepository projects, EndpointRepository endpoints, AccessControl access)
+    public PostClientTools(ProjectRepository projects, EndpointRepository endpoints, ProjectDocumentRepository documents, AccessControl access)
     {
         _projects = projects;
         _endpoints = endpoints;
+        _documents = documents;
         _access = access;
     }
 
