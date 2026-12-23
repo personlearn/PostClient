@@ -2,6 +2,7 @@ import type { SendRequestPayload } from './api'
 import type { HttpSendResult } from './types'
 
 const maxResponseBytes = 2 * 1024 * 1024
+
 const forbiddenHeaders = new Set([
   'accept-charset', 'accept-encoding', 'access-control-request-headers', 'access-control-request-method',
   'connection', 'content-length', 'cookie', 'cookie2', 'date', 'dnt', 'expect', 'host',
@@ -9,13 +10,23 @@ const forbiddenHeaders = new Set([
   'transfer-encoding', 'upgrade', 'via',
 ])
 
+export const browserAutoRemovedHeaders = new Set([
+  ...forbiddenHeaders, 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest',
+])
+
+export function isBrowserAutoRemovedHeader(name: string) {
+  const key = name.trim().toLowerCase()
+  return browserAutoRemovedHeaders.has(key) || key.startsWith('sec-')
+}
+
 function buildHeaders(input: SendRequestPayload['headers']): Headers {
   const headers = new Headers()
   const blocked: string[] = []
   for (const { name, value } of input) {
     const key = name.trim().toLowerCase()
     if (!key) continue
-    if (forbiddenHeaders.has(key) || key.startsWith('proxy-') || key.startsWith('sec-') ||
+    if (isBrowserAutoRemovedHeader(key)) continue
+    if (key.startsWith('proxy-') ||
         (['x-http-method', 'x-http-method-override', 'x-method-override'].includes(key) &&
          value.split(',').some(method => ['CONNECT', 'TRACE', 'TRACK'].includes(method.trim().toUpperCase())))) {
       blocked.push(name.trim())

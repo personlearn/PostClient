@@ -3,9 +3,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Delete, Promotion, Upload } from '@element-plus/icons-vue'
 import { errMsg, listProjects, parseCurl, resolveProjectVariables, sendHttpRequest } from '../api'
-import { sendBrowserHttpRequest } from '../browserHttp'
+import { isBrowserAutoRemovedHeader, sendBrowserHttpRequest } from '../browserHttp'
 import { addHistory, historyKey, loadHistory, writeHistory, type DebugHistoryEntry } from '../debugHistory'
-import { buildDebugRequest, emptyDraft, fromCurl, hasRedactedValues, methods, requestVariables, sanitizeDraft, type DebugDraft, type SendMode } from '../debugRequest'
+import { buildDebugRequest, emptyDraft, fromCurl, hasRedactedValues, methods, requestPayloadToCurl, requestVariables, type DebugDraft, type SendMode } from '../debugRequest'
 import { copyText, formatBytes } from '../markdown'
 import { emptyPreRequest, prepareScriptedRequest, scriptLimit } from '../preRequest'
 import { replaceVariables, useVariableNames } from '../projectVariables'
@@ -19,6 +19,7 @@ import SaveDebugRequestDialog from '../components/SaveDebugRequestDialog.vue'
 const key = computed(() => currentUser.value ? historyKey(currentUser.value.id) : '')
 const history = ref<DebugHistoryEntry[]>([])
 const selectedId = ref('')
+const historyCollapsed = ref(true)
 const draft = ref(emptyDraft())
 const sending = ref(false)
 const requestTab = ref('query')
@@ -27,7 +28,9 @@ const result = ref<HttpSendResult>()
 const resultMode = ref<SendMode>('browser')
 const historyError = ref('')
 const curlOpen = ref(false)
+const curlExportOpen = ref(false)
 const curlText = ref('')
+const curlExportText = ref('')
 const curlError = ref('')
 const curlWarnings = ref<string[]>([])
 const parsing = ref(false)
@@ -51,6 +54,28 @@ function refreshHistory() {
   history.value = key.value ? loadHistory(key.value) : []
 }
 watch(key, refreshHistory, { immediate: true })
+
+const autoDisabledBrowserHeaders = new WeakSet<object>()
+
+function disableBrowserOnlyHeaders() {
+  if (draft.value.sendMode === 'browser') {
+    for (const row of draft.value.headers) {
+      if (isBrowserAutoRemovedHeader(row.name)) {
+        autoDisabledBrowserHeaders.add(row)
+        row.enabled = false
+      }
+    }
+    return
+  }
+  for (const row of draft.value.headers) {
+    if (autoDisabledBrowserHeaders.has(row)) {
+      row.enabled = true
+      autoDisabledBrowserHeaders.delete(row)
+    }
+  }
+}
+watch(() => draft.value.headers, disableBrowserOnlyHeaders, { deep: true, immediate: true })
+watch(() => draft.value.sendMode, disableBrowserOnlyHeaders, { immediate: true })
 function syncHistory(event: StorageEvent) {
   if (event.storageArea === localStorage && (event.key === key.value || event.key === null)) refreshHistory()
 }
@@ -104,6 +129,31 @@ async function clearHistory() {
   removeHistory()
 }
 
+async function openCurlExport() {
+  try {
+    const config = draft.value.preRequest
+    const script = config.enabled ? config : undefined
+    const names = [...new Set([...requestVariables(draft.value), ...(script?.variables ?? [])])]
+    if (names.length && !draft.value.projectId) throw new Error('请先选择这些变量所属的项目')
+    const values = names.length ? await resolveProjectVariables(draft.value.projectId, draft.value.environment, names) : undefined
+    const payload = buildDebugRequest(draft.value, values ? replaceVariables(values) : undefined)
+    if (script) {
+      const prepared = await prepareScriptedRequest(script, payload, values)
+      if (!prepared.ok) throw new Error(`Pre-request 脚本：${prepared.error}`)
+      payload.headers = prepared.headers
+    }
+    curlExportText.value = requestPayloadToCurl(payload)
+    curlExportOpen.value = true
+  } catch (e) {
+    ElMessage.warning(errMsg(e))
+  }
+}
+
+async function copyCurl() {
+  if (await copyText(curlExportText.value)) ElMessage.success('cURL 已复制')
+  else ElMessage.warning('复制失败')
+}
+
 function openCurl() {
   curlText.value = ''
   curlError.value = ''
@@ -136,12 +186,12 @@ async function send() {
   const accountKey = key.value
   const script = snapshot.preRequest.enabled ? snapshot.preRequest : undefined
   let names: string[]
-  let safeDraft: DebugDraft
+  let historyDraft: DebugDraft
   try {
     if (script && (!script.source.trim() || script.source.length > scriptLimit)) throw new Error('请填写 Pre-request 脚本，最多 32000 个字符')
     names = [...new Set([...requestVariables(snapshot), ...(script?.variables ?? [])])]
     if (names.length && !snapshot.projectId) throw new Error('请选择这些变量所属的项目')
-    safeDraft = sanitizeDraft(snapshot)
+    historyDraft = snapshot
   } catch (e) { ElMessage.warning(errMsg(e)); return }
 
   sending.value = true
@@ -174,7 +224,7 @@ async function send() {
   if (!accountKey || accountKey !== key.value) return
   try {
     const id = `${started}-${crypto.getRandomValues(new Uint32Array(1))[0]}`
-    history.value = addHistory(accountKey, { id, createdAt: started, draft: safeDraft,
+    history.value = addHistory(accountKey, { id, createdAt: started, draft: historyDraft,
       status: result.value.ok ? result.value.status : undefined, durationMs: result.value.durationMs, generatedHeaders })
     selectedId.value = id
   } catch (e) { historyError.value = errMsg(e) }
@@ -197,13 +247,17 @@ async function copyResponse() {
     <div class="page-head">
       <h1 class="page-title">调试台</h1>
       <div class="workbench-actions">
+        <el-button text @click="historyCollapsed = !historyCollapsed" :aria-expanded="!historyCollapsed">
+          {{ historyCollapsed ? `请求历史${history.length ? `（${history.length}）` : ''}` : '收起历史' }}
+        </el-button>
         <el-button :disabled="sending" @click="newRequest">新建请求</el-button>
+        <el-button :disabled="sending" @click="openCurlExport">复制 cURL</el-button>
         <el-button :disabled="sending" @click="openCurl"><el-icon><Upload /></el-icon>导入 cURL</el-button>
       </div>
     </div>
 
-    <div class="workbench-grid">
-      <aside class="form-card history-card" aria-label="请求历史">
+    <div class="workbench-grid" :class="{ 'history-collapsed': historyCollapsed }">
+      <aside v-if="!historyCollapsed" class="form-card history-card" aria-label="请求历史">
         <div class="history-heading">
           <h2 class="section-title">请求历史</h2>
           <el-button text type="danger" size="small" :disabled="!history.length || sending" @click="clearHistory">清空历史</el-button>
@@ -244,7 +298,7 @@ async function copyResponse() {
             </el-radio-group>
             <el-checkbox v-if="draft.sendMode === 'browser'" v-model="draft.includeCookies">携带目标站点 Cookie</el-checkbox>
           </div>
-          <p v-if="draft.sendMode === 'browser'" class="field-hint">目标接口需允许本站跨域访问（CORS）。</p>
+          <p v-if="draft.sendMode === 'browser'" class="field-hint">目标接口需允许本站跨域访问（CORS）。浏览器模式会自动取消 Cookie、Referer 和 sec-* 请求头，Cookie 请使用上方选项携带。</p>
           <div v-if="hasReferences || draft.projectId || draft.preRequest.enabled" class="workbench-actions variable-scope">
             <el-select v-model="draft.projectId" aria-label="变量来源项目" placeholder="选择变量来源项目" clearable :value-on-clear="''" @change="draft.environment = ''">
               <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
@@ -311,6 +365,13 @@ async function copyResponse() {
       </div>
     </div>
 
+    <el-dialog v-model="curlExportOpen" title="当前请求的 cURL" width="min(820px, 94vw)">
+      <el-input v-model="curlExportText" type="textarea" :rows="7" class="mono" readonly spellcheck="false" aria-label="生成的 cURL" />
+      <template #footer>
+        <el-button @click="curlExportOpen = false">关闭</el-button>
+        <el-button type="primary" @click="copyCurl"><el-icon><CopyDocument /></el-icon>复制 cURL</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-model="curlOpen" title="导入 cURL" width="min(680px, 94vw)" :close-on-press-escape="!parsing" :close-on-click-modal="false" :show-close="!parsing">
       <el-input v-model="curlText" aria-label="cURL 命令" type="textarea" :rows="8" class="mono" spellcheck="false" placeholder="粘贴 cURL 命令" />
       <el-alert v-if="curlError" :title="curlError" type="error" :closable="false" show-icon />
@@ -325,6 +386,7 @@ async function copyResponse() {
 
 <style scoped>
 .workbench-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+.workbench-grid.history-collapsed { grid-template-columns: minmax(0, 1fr); }
 .workbench-main { min-width: 0; }
 .workbench-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .workbench-actions :deep(.el-button + .el-button) { margin-left: 0; }

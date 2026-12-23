@@ -97,42 +97,26 @@ export function requestVariables(draft: DebugDraft) {
   return [...names]
 }
 
-const headerReference = /^(?:(?:bearer|basic|token)[ \t]+)?\{[A-Za-z_][A-Za-z0-9_.-]{0,63}\}$/i
-const plainReference = /^\{[A-Za-z_][A-Za-z0-9_.-]{0,63}\}$/
-const secretNames = /^(authorization|proxyauthorization|cookie|setcookie|apikey|xapikey|xauthtoken|xaccesstoken|token|accesstoken|refreshtoken|idtoken|password|passwd|pass|clientsecret|secret|signature|xsignature|sig|sessionid|credential|assertion|xamzsignature|xamzsecuritytoken)$/i
-const isSecret = (name: string) => secretNames.test(name.replace(/[-_.\s]/g, ''))
-const maskValue = (name: string, value: string) => isSecret(name) && value && !plainReference.test(value) ? redacted : value
 const isJson = (type?: string) => /(?:\/|\+)json(?:\s*;|$)/i.test(type ?? '')
 const isForm = (type?: string) => /^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(type ?? '')
 
-function redactJson(body: string) {
-  let changed = false
-  try {
-    const sanitized = JSON.parse(body, (key, value: unknown) => {
-      if (!isSecret(key) || value === null || value === '' || (typeof value === 'string' && plainReference.test(value))) return value
-      changed = true
-      return redacted
-    })
-    return changed ? JSON.stringify(sanitized, null, 2) : body
-  } catch {
-    // A malformed structured body cannot be redacted reliably.
-    return body.trim() ? redacted : body
-  }
+function quoteShell(value: string) {
+  return "'" + value.replaceAll("'", "'\\''") + "'"
 }
 
-export function sanitizeDraft(draft: DebugDraft): DebugDraft {
-  const url = parseDebugUrl(draft.url)
-  const search = mapParams(url.searchParams, maskValue)
-  if (search) url.search = search.toString()
-  const headers = draft.headers.map(h => ({ ...h, value: isSecret(h.name) && h.value && !headerReference.test(h.value) ? redacted : h.value }))
-  const query = draft.query.map(q => ({ ...q, value: maskValue(q.name, q.value) }))
-  let body = bodyAllowed(draft.method) && draft.bodyMode !== 'none' ? draft.body : ''
-  const contentType = contentTypeOf(draft)
-  if (draft.bodyMode === 'json' || isJson(contentType) || /^\s*(?:\{\s*(?:"|\})|\[)/.test(body)) body = redactJson(body)
-  else if (draft.bodyMode === 'urlencoded' || isForm(contentType)) {
-    body = mapParams(new URLSearchParams(body), maskValue)?.toString() ?? body
+export function requestPayloadToCurl(payload: SendRequestPayload) {
+  const parts = [`curl -X ${payload.method.trim().toUpperCase()} ${quoteShell(payload.url)}`]
+  for (const header of payload.headers) {
+    parts.push(`-H ${quoteShell(`${header.name}: ${header.value}`)}`)
   }
-  return { ...draft, url: url.href, headers, query, body }
+  if (payload.body !== null && payload.body !== undefined) {
+    parts.push(`--data-raw ${quoteShell(payload.body)}`)
+  }
+  return parts.join(' ')
+}
+
+export function debugDraftToCurl(draft: DebugDraft) {
+  return requestPayloadToCurl(buildDebugRequest(draft))
 }
 
 export function hasRedactedValues(payload: SendRequestPayload) {

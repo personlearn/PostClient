@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Plus, Promotion, RefreshLeft, CopyDocument } from '@element-plus/icons-vue'
 import { errMsg, resolveProjectVariables, sendHttpRequest } from '../api'
-import { sendBrowserHttpRequest } from '../browserHttp'
+import { isBrowserAutoRemovedHeader, sendBrowserHttpRequest } from '../browserHttp'
 import { copyText, formatBytes } from '../markdown'
 import { prepareScriptedRequest } from '../preRequest'
 import type { AuthDef, EndpointDetail, HttpSendResult } from '../types'
@@ -61,6 +61,28 @@ function init() {
 
 watch(() => [props.endpoint.id, props.endpoint.version], init, { immediate: true })
 watch(() => [props.defaultBaseUrl, props.environment], () => { baseUrl.value = props.defaultBaseUrl })
+
+const autoDisabledBrowserHeaders = new WeakSet<object>()
+
+function disableBrowserOnlyHeaders() {
+  if (sendMode.value === 'browser') {
+    for (const row of headerRows.value) {
+      if (isBrowserAutoRemovedHeader(row.name)) {
+        autoDisabledBrowserHeaders.add(row)
+        row.enabled = false
+      }
+    }
+    return
+  }
+  for (const row of headerRows.value) {
+    if (autoDisabledBrowserHeaders.has(row)) {
+      row.enabled = true
+      autoDisabledBrowserHeaders.delete(row)
+    }
+  }
+}
+watch(() => headerRows.value, disableBrowserOnlyHeaders, { deep: true, immediate: true })
+watch(sendMode, disableBrowserOnlyHeaders, { immediate: true })
 
 const bodyType = computed(() => props.endpoint.request?.body?.type || 'none')
 const method = computed(() => (props.endpoint.method || 'GET').toUpperCase())
@@ -232,7 +254,7 @@ async function copyBody() {
           <el-radio-button value="server">服务器发送</el-radio-button>
         </el-radio-group>
         <div class="field-hint" v-if="sendMode === 'browser'">
-          直接使用本机网络和 VPN 访问接口，目标接口需要允许本站跨域访问。
+          直接使用本机网络和 VPN 访问接口，目标接口需要允许本站跨域访问。浏览器模式会自动取消 Cookie、Referer 和 sec-* 请求头。
         </div>
         <div class="field-hint" v-else>由服务器代发请求，使用服务器的网络环境。</div>
         <template v-if="sendMode === 'browser'">
