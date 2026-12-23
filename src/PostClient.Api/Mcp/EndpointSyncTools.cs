@@ -32,7 +32,7 @@ public sealed partial class PostClientTools
 {
     private const int MaxSyncItems = 100;
 
-    [McpServerTool(Name = "sync_endpoints"), Description("按项目 + HTTP 方法 + 路径同步 1–100 条接口。默认 mode=preview，只预览；mode=commit 逐条保存，更新时使用预览返回的 expectedVersion。结果按输入顺序返回，包含 created/updated/skipped/conflict/error、endpointId、version 和 changedFields；冲突项返回 currentVersion。重复提交相同定义会跳过。预览和提交都需要项目的编辑权限。")]
+    [McpServerTool(Name = "sync_endpoints"), Description("按项目 + HTTP 方法 + 路径同步 1–100 条接口。默认 mode=preview，只预览；mode=commit 逐条保存，更新时使用预览返回的 expectedVersion。结果按输入顺序返回，包含 created/updated/skipped/conflict/error、endpointId、version 和 changedFields；冲突项返回 currentVersion。重复提交相同定义会跳过。路径匹配多条时返回 conflict，请按接口 ID 单独更新。预览和提交都需要项目的编辑权限。")]
     public string SyncEndpoints(
         [Description("项目标识，可通过 list_projects 获取")] string projectKey,
         [Description("接口数组，每项为 { endpoint: { name, method, path, group, tags, request, responses, ... }, expectedVersion?, changeNote? }")]
@@ -55,7 +55,12 @@ public sealed partial class PostClientTools
         for (var index = 0; index < items.Length; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            results.Add(SyncOne(project.Id, items[index], index, mode == "preview", changeNote, user.Username, seen));
+            var item = items[index];
+            try { results.Add(SyncOne(project.Id, item, index, mode == "preview", changeNote, user.Username, seen)); }
+            catch (AmbiguousEndpointException ex)
+            {
+                results.Add(new(index, "conflict", item?.Endpoint?.Method, item?.Endpoint?.Path, Error: ex.Message));
+            }
         }
         return JsonDefaults.Serialize(new { projectKey = project.Key, mode, items = results });
     }
@@ -108,7 +113,7 @@ public sealed partial class PostClientTools
             return Conflict(result, current, item.ExpectedVersion);
 
         target.Version = current.Version;
-        var updated = _endpoints.Update(current.Id, target, note, actor);
+        var updated = _endpoints.Update(current.Id, target, note, actor, requireUniquePath: true);
         return updated.Status == UpdateStatus.Ok
             ? result with { Status = "updated", Version = updated.Endpoint!.Version }
             : RecheckConflict();

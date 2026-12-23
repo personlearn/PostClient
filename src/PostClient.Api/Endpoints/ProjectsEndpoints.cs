@@ -59,24 +59,28 @@ public static class ProjectsEndpoints
             return Results.Ok(new { items, total });
         });
 
-        g.MapPost("/{projectId}/endpoints", (string projectId, EndpointWriteInput input,
+        g.MapPost("/{projectId}/endpoints", (string projectId, bool? allowDuplicate, EndpointWriteInput input,
             ProjectRepository projects, EndpointRepository repo, HttpRequest request, AccessControl access) =>
         {
-            if (projects.Get(projectId) is null) return ApiResults.Error("项目不存在", 404);
+            if (projects.Get(projectId) is not { } project) return ApiResults.Error("项目不存在", 404);
             if (input.Group is not null) input.Tag = input.Group;
             if (EndpointWriteInput.ValidateNote(input.ChangeNote) is { } noteError) return ApiResults.Error(noteError, 400);
             if (EndpointRules.NormalizeAndValidate(input) is { } err) return ApiResults.Error(err, 400);
             try
             {
-                var created = repo.Create(projectId, input, input.ChangeNote, access.Current?.Username);
+                var created = repo.Create(projectId, input, input.ChangeNote, access.Current?.Username, allowDuplicate == true);
                 return Results.Created($"{request.PathBase}/api/endpoints/{created.Id}", created);
             }
             catch (DuplicateEndpointException ex)
             {
+                var matches = repo.ListMatches(projectId, ex.Method, ex.Path);
+                var baseUrl = project.BaseUrl?.TrimEnd('/');
                 return Results.Conflict(new
                 {
-                    error = $"该接口已存在：{ex.Method} {ex.Path}（同一项目下请求方法 + 路径唯一）",
-                    endpointId = repo.FindId(projectId, ex.Method, ex.Path),
+                    error = ex.Message,
+                    code = "duplicate_endpoint",
+                    endpointId = matches.FirstOrDefault()?.Id,
+                    matches = matches.Select(match => new { match.Id, match.Name, match.Method, url = baseUrl + match.Path }),
                 });
             }
         });

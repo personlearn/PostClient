@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import axios from 'axios'
 import { ElMessage } from 'element-plus'
-import { createEndpoint, errMsg, listProjects } from '../api'
+import { errMsg, listProjects } from '../api'
+import { createEndpointWithConfirmation } from '../createEndpointWithConfirmation'
 import { endpointFromDraft, parseDebugUrl, relativePath, type DebugDraft } from '../debugRequest'
 import { useVariableNames } from '../projectVariables'
 import { canEditEndpoints } from '../session'
@@ -18,7 +18,6 @@ const projectId = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
-const duplicateId = ref('')
 const endpoint = ref<EndpointDetail>()
 const project = computed(() => projects.value.find(p => p.id === projectId.value))
 const variableNames = useVariableNames(() => projectId.value, () => '')
@@ -31,7 +30,6 @@ watch(open, async (visible, _, onCleanup) => {
   projects.value = []
   projectId.value = ''
   error.value = ''
-  duplicateId.value = ''
   loading.value = true
   try {
     const options = (await listProjects()).filter(p => canEditEndpoints(p.id))
@@ -48,12 +46,6 @@ watch(open, async (visible, _, onCleanup) => {
 
 watch(project, value => {
   endpoint.value = value ? endpointFromDraft(props.draft, value, props.generatedHeaders) : undefined
-  error.value = ''
-  duplicateId.value = ''
-})
-watch(() => [endpoint.value?.method, endpoint.value?.path], () => {
-  if (!duplicateId.value) return
-  duplicateId.value = ''
   error.value = ''
 })
 
@@ -72,16 +64,13 @@ async function save() {
   }
   saving.value = true
   error.value = ''
-  duplicateId.value = ''
   try {
-    const created = await createEndpoint(projectId.value, endpoint.value)
+    const created = await createEndpointWithConfirmation(projectId.value, endpoint.value)
+    if (!created) return
     ElMessage.success('已保存为项目接口')
     openEndpoint(created.id)
   } catch (e) {
     error.value = errMsg(e)
-    if (axios.isAxiosError(e) && e.response?.status === 409 && typeof e.response.data?.endpointId === 'string') {
-      duplicateId.value = e.response.data.endpointId
-    }
   } finally { saving.value = false }
 }
 </script>
@@ -108,8 +97,7 @@ async function save() {
     </div>
     <template #footer>
       <el-button @click="open = false" :disabled="saving">取消</el-button>
-      <el-button v-if="duplicateId" type="primary" @click="openEndpoint(duplicateId)">打开已有接口</el-button>
-      <el-button v-else type="primary" :disabled="!endpoint" :loading="saving" @click="save">保存到项目</el-button>
+      <el-button type="primary" :disabled="!endpoint" :loading="saving" @click="save">保存到项目</el-button>
     </template>
   </el-dialog>
 </template>

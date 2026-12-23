@@ -88,7 +88,7 @@ public sealed class DataTests
         Assert.Null(migratedRevision.ChangedBy);
         Assert.True(endpoints.ListRevisions(endpoints.Create("legacy-project", Endpoint("/new")).Id)[0].Id > 100);
         using var context = db.CreateDbContext();
-        Assert.Equal(7, context.Database.GetAppliedMigrations().Count());
+        Assert.Equal(8, context.Database.GetAppliedMigrations().Count());
         Assert.Empty(context.Database.GetPendingMigrations());
         Assert.False(context.Database.HasPendingModelChanges());
         context.Database.OpenConnection();

@@ -98,7 +98,7 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
         endpoints.ToTable("endpoints");
         endpoints.HasKey(e => e.Id);
         endpoints.HasOne<Project>().WithMany().HasForeignKey(e => e.ProjectId).OnDelete(DeleteBehavior.Cascade);
-        endpoints.HasIndex(e => new { e.ProjectId, e.Method, e.Path }).IsUnique().HasDatabaseName("idx_endpoints_identity");
+        endpoints.HasIndex(e => new { e.ProjectId, e.Method, e.Path }).HasDatabaseName("idx_endpoints_identity");
         endpoints.HasIndex(e => new { e.ProjectId, e.Tag }).HasDatabaseName("idx_endpoints_project_tag");
         endpoints.HasIndex(e => new { e.ProjectId, e.SortOrder }).HasDatabaseName("idx_endpoints_project_sort");
         endpoints.Property(e => e.Version).IsConcurrencyToken().HasDefaultValue(1);

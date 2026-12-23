@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { createEndpoint, errMsg, parseCurl } from '../api'
+import { errMsg, parseCurl } from '../api'
+import { createEndpointWithConfirmation } from '../createEndpointWithConfirmation'
 import type { CurlParseResult, EndpointDetail } from '../types'
 
 const props = defineProps<{ modelValue: boolean; projectId: string; groupSuggestions?: string[]; tagSuggestions?: string[] }>()
@@ -78,7 +79,7 @@ async function doParse() {
 
 async function save() {
   const r = result.value
-  if (!r) return
+  if (!r || saving.value) return
   if (!name.value.trim()) {
     ElMessage.warning('请填写接口名称')
     return
@@ -102,7 +103,8 @@ async function save() {
       request: r.request,
       responses: r.responses,
     }
-    const created = await createEndpoint(props.projectId, ep)
+    const created = await createEndpointWithConfirmation(props.projectId, ep)
+    if (!created) return
     ElMessage.success(`接口「${created.name}」已保存`)
     emit('saved', created)
     emit('update:modelValue', false)
@@ -124,6 +126,8 @@ function close() {
     title="从 cURL 导入接口"
     width="880px"
     :close-on-click-modal="false"
+    :close-on-press-escape="!saving"
+    :show-close="!saving"
     top="5vh"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
@@ -193,7 +197,7 @@ function close() {
     </div>
 
     <template #footer>
-      <el-button @click="close">取消</el-button>
+      <el-button :disabled="saving" @click="close">取消</el-button>
       <el-button type="primary" :disabled="!result" :loading="saving" @click="save">保存到项目</el-button>
     </template>
   </el-dialog>

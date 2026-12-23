@@ -93,8 +93,8 @@ public static class ExportEndpoints
             }
 
             var replace = string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase);
-            var result = repo.Import(id, items, replace, access.Current?.Username);
-            return Results.Ok(result);
+            try { return Results.Ok(repo.Import(id, items, replace, access.Current?.Username)); }
+            catch (AmbiguousEndpointException ex) { return ApiResults.Error(ex.Message, 409); }
         });
     }
 

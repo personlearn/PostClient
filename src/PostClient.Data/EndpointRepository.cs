@@ -10,6 +10,11 @@ public sealed class DuplicateEndpointException(string method, string path) : Exc
     public string Path { get; } = path;
 }
 
+public sealed class AmbiguousEndpointException(string method, string path) : Exception(
+    $"{method} {path} 匹配到多条接口，请按接口 ID 操作");
+
+public sealed record EndpointMatch(string Id, string Name, string Method, string Path);
+
 public enum UpdateStatus { Ok, NotFound, Conflict, Duplicate }
 public sealed record UpdateResult(UpdateStatus Status, EndpointDetail? Endpoint, EndpointDetail? Current);
 public sealed record ImportResult(int Created, int Updated, int Deleted);
@@ -55,7 +60,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
     public EndpointDetail? GetByPath(string projectId, string method, string path)
     {
         using var db = factory.CreateDbContext();
-        return db.Endpoints.AsNoTracking().SingleOrDefault(e => e.ProjectId == projectId && e.Method == method && e.Path == path);
+        return SingleMatch(MatchPath(db.Endpoints.AsNoTracking(), projectId, method, path), method, path);
     }
 
     public List<EndpointSummary> Search(string keyword, string? projectId = null, int limit = 30, string? userId = null, IEnumerable<string>? tags = null, string? group = null)
@@ -78,40 +83,41 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         return rows.Select(row => row.Endpoint).ToList();
     }
 
-    public string? FindId(string projectId, string method, string path)
+    public List<EndpointMatch> ListMatches(string projectId, string method, string path)
     {
         using var db = factory.CreateDbContext();
-        return db.Endpoints.Where(e => e.ProjectId == projectId && e.Method == method && e.Path == path)
-            .Select(e => e.Id).SingleOrDefault();
+        return MatchPath(db.Endpoints.AsNoTracking(), projectId, method, path)
+            .OrderByDescending(e => e.CreatedAt).ThenBy(e => e.Id)
+            .Select(e => new EndpointMatch(e.Id, e.Name, e.Method, e.Path)).ToList();
     }
 
-    public EndpointDetail Create(string projectId, EndpointDetail input, string? changeNote = null, string? changedBy = null)
+    public EndpointDetail Create(string projectId, EndpointDetail input, string? changeNote = null, string? changedBy = null,
+        bool allowDuplicate = false)
     {
         using var db = factory.CreateDbContext();
         using var transaction = db.Database.BeginTransaction();
-        if (DuplicateExists(db, projectId, input.Method, input.Path, null))
+        if (!allowDuplicate && MatchPath(db.Endpoints, projectId, input.Method, input.Path).Any())
             throw new DuplicateEndpointException(input.Method, input.Path);
         var now = Clock.NowIso();
         var endpoint = BuildForWrite(IdGen.NewId(), projectId, input, 1, now, now);
         db.Endpoints.Add(endpoint);
         AddRevision(db, endpoint, changeNote, changedBy);
-        try { db.SaveChanges(); }
-        catch (DbUpdateException error) when (PersistenceErrors.IsUniqueViolation(error))
-        {
-            throw new DuplicateEndpointException(input.Method, input.Path);
-        }
+        db.SaveChanges();
         transaction.Commit();
         return endpoint;
     }
 
-    public UpdateResult Update(string id, EndpointDetail input, string? changeNote = null, string? changedBy = null)
+    public UpdateResult Update(string id, EndpointDetail input, string? changeNote = null, string? changedBy = null,
+        bool requireUniquePath = false)
     {
         using var db = factory.CreateDbContext();
         using var transaction = db.Database.BeginTransaction();
         var current = db.Endpoints.SingleOrDefault(e => e.Id == id);
         if (current is null) return new(UpdateStatus.NotFound, null, null);
         if (input.Version != current.Version) return new(UpdateStatus.Conflict, null, current);
-        if (DuplicateExists(db, current.ProjectId, input.Method, input.Path, id)) return new(UpdateStatus.Duplicate, null, current);
+        var changesPath = current.Method != input.Method || current.Path != input.Path;
+        if ((changesPath || requireUniquePath) && MatchPath(db.Endpoints, current.ProjectId, input.Method, input.Path).Any(e => e.Id != id))
+            return new(UpdateStatus.Duplicate, null, current);
         var updated = BuildForWrite(id, current.ProjectId, input, current.Version + 1, current.CreatedAt, Clock.NowIso());
         updated.Tags = input.Tags ?? current.Tags;
         db.Entry(current).CurrentValues.SetValues(updated);
@@ -121,11 +127,6 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         {
             transaction.Rollback();
             return new(UpdateStatus.Conflict, null, Get(id));
-        }
-        catch (DbUpdateException error) when (PersistenceErrors.IsUniqueViolation(error))
-        {
-            transaction.Rollback();
-            return new(UpdateStatus.Duplicate, null, Get(id));
         }
         transaction.Commit();
         return new(UpdateStatus.Ok, updated, null);
@@ -181,7 +182,7 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         var deleted = replace ? db.Endpoints.Where(e => e.ProjectId == projectId).ExecuteDelete() : 0;
         foreach (var item in items)
         {
-            var existing = db.Endpoints.SingleOrDefault(e => e.ProjectId == projectId && e.Method == item.Method && e.Path == item.Path);
+            var existing = replace ? null : SingleMatch(MatchPath(db.Endpoints, projectId, item.Method, item.Path), item.Method, item.Path);
             var now = Clock.NowIso();
             var endpoint = BuildForWrite(existing?.Id ?? IdGen.NewId(), projectId, item,
                 (existing?.Version ?? 0) + 1, existing?.CreatedAt ?? now, now);
@@ -196,8 +197,15 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         return new(created, updated, deleted);
     }
 
-    private static bool DuplicateExists(PostClientDbContext db, string projectId, string method, string path, string? excludeId) =>
-        db.Endpoints.Any(e => e.ProjectId == projectId && e.Method == method && e.Path == path && e.Id != (excludeId ?? ""));
+    private static IQueryable<EndpointDetail> MatchPath(IQueryable<EndpointDetail> endpoints, string projectId, string method, string path) =>
+        endpoints.Where(e => e.ProjectId == projectId && e.Method == method && e.Path == path);
+
+    private static EndpointDetail? SingleMatch(IQueryable<EndpointDetail> matches, string method, string path)
+    {
+        var candidates = matches.Take(2).ToList();
+        if (candidates.Count > 1) throw new AmbiguousEndpointException(method, path);
+        return candidates.SingleOrDefault();
+    }
 
     private static void AddRevision(PostClientDbContext db, EndpointDetail endpoint, string? changeNote, string? changedBy) =>
         db.EndpointRevisions.Add(new EndpointRevision

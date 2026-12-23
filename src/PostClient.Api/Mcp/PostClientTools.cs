@@ -129,7 +129,7 @@ public sealed partial class PostClientTools
         });
     }
 
-    [McpServerTool(Name = "get_endpoint"), Description("获取单个接口的完整定义（请求头、Path/Query 参数、请求体 Schema 与示例、响应定义、version）。通过 id 定位，或通过 projectKey + method + path 定位。成功返回 { endpoint: 完整定义, projectKey, projectName, baseUrl }，可用 maskSecrets 脱敏。")]
+    [McpServerTool(Name = "get_endpoint"), Description("获取单个接口的完整定义（请求头、Path/Query 参数、请求体 Schema 与示例、响应定义、version）。通过 id 定位，或通过 projectKey + method + path 定位。路径匹配多条时返回候选接口，请改用 id。成功返回 { endpoint: 完整定义, projectKey, projectName, baseUrl }，可用 maskSecrets 脱敏。")]
     public string GetEndpoint(
         [Description("接口 id（与 projectKey+method+path 二选一）")] string? id = null,
         [Description("项目标识（按路径定位时必填）")] string? projectKey = null,
@@ -147,7 +147,14 @@ public sealed partial class PostClientTools
         {
             var p = _projects.GetByKey(projectKey);
             if (p is null) return Error($"项目不存在：{projectKey}");
-            ep = _endpoints.GetByPath(p.Id, method.Trim().ToUpperInvariant(), EndpointRules.NormalizePath(path));
+            if (!_access.CanAccess(p.Id)) return Error("无权访问此接口所属项目");
+            var normalizedMethod = method.Trim().ToUpperInvariant();
+            var normalizedPath = EndpointRules.NormalizePath(path);
+            try { ep = _endpoints.GetByPath(p.Id, normalizedMethod, normalizedPath); }
+            catch (AmbiguousEndpointException ex)
+            {
+                return JsonDefaults.Serialize(new { error = ex.Message, matches = _endpoints.ListMatches(p.Id, normalizedMethod, normalizedPath) });
+            }
         }
         if (ep is null) return Error("接口不存在：请检查 id 或 projectKey + method + path");
         if (!_access.CanAccess(ep.ProjectId)) return Error("无权访问此接口所属项目");

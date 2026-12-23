@@ -2,10 +2,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
+import { createEndpointWithConfirmation } from '../createEndpointWithConfirmation'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Check, Delete, Loading } from '@element-plus/icons-vue'
 import {
-  createEndpoint,
   deleteEndpoint,
   errMsg,
   getEndpoint,
@@ -133,7 +133,8 @@ async function save() {
     const payload = buildPayload()
     const saved = payload.id
       ? await updateEndpoint(payload.id, payload)
-      : await createEndpoint(payload.projectId, payload)
+      : await createEndpointWithConfirmation(payload.projectId, payload)
+    if (!saved) return
     ElMessage.success(payload.id ? `已保存（v${saved.version}）` : '接口已创建')
     await router.replace({ name: 'endpoint-detail', params: { id: saved.id } })
   } catch (e) {

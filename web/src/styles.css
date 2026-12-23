@@ -1167,3 +1167,9 @@ pre {
     display: none;
   }
 }
+
+.duplicate-endpoint-dialog { width: min(560px, calc(100vw - 32px)); }
+.duplicate-endpoint-dialog .el-message-box__message { min-width: 0; }
+.duplicate-endpoint-list { max-height: 35vh; overflow: auto; margin: 12px 0 0; padding: 0 0 0 20px; }
+.duplicate-endpoint-list li { padding: 4px 0; overflow-wrap: anywhere; }
+.duplicate-endpoint-list code { display: block; }

@@ -60,8 +60,10 @@ export const listEndpoints = (projectId: string, params?: { keyword?: string; ta
   http.get<{ items: EndpointSummary[]; total: number }>(`/projects/${projectId}/endpoints`, { params, paramsSerializer: { indexes: null } }).then((r) => r.data)
 
 export const getEndpoint = (id: string) => http.get<EndpointDetail>(`/endpoints/${id}`).then((r) => r.data)
-export const createEndpoint = (projectId: string, ep: EndpointDetail) =>
-  http.post<EndpointDetail>(`/projects/${projectId}/endpoints`, ep).then((r) => r.data)
+export const createEndpoint = (projectId: string, ep: EndpointDetail, allowDuplicate = false) =>
+  http.post<EndpointDetail>(`/projects/${projectId}/endpoints`, ep, {
+    params: allowDuplicate ? { allowDuplicate: true } : undefined,
+  }).then((r) => r.data)
 export const updateEndpoint = (id: string, ep: EndpointDetail) => http.put<EndpointDetail>(`/endpoints/${id}`, ep).then((r) => r.data)
 export const deleteEndpoint = (id: string) => http.delete(`/endpoints/${id}`)
 

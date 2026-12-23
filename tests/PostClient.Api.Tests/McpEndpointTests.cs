@@ -8,6 +8,60 @@ namespace PostClient.Api.Tests;
 public sealed partial class AuthTests
 {
     [Fact]
+    public async Task ConfirmedDuplicatesKeepSeparateDefinitionsAndRequireIdForAmbiguousMcpCalls()
+    {
+        using var app = new AuthApp();
+        using var admin = (await Login(app)).Client;
+        var projectResponse = await admin.PostAsJsonAsync("/api/projects", new
+        {
+            key = "sales", name = "Sales", baseUrl = "https://example.test/service/",
+        });
+        Assert.Equal(HttpStatusCode.Created, projectResponse.StatusCode);
+        var projectId = (await projectResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        var route = $"/api/projects/{projectId}/endpoints";
+        var first = new { name = "新增批次", method = "POST", path = "/batches" };
+        var second = new { name = "新增差异批次", method = " post ", path = "batches" };
+        var created = await admin.PostAsJsonAsync(route, first);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var originalId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        var warning = await admin.PostAsJsonAsync(route, second);
+        Assert.Equal(HttpStatusCode.Conflict, warning.StatusCode);
+        var conflict = await warning.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("duplicate_endpoint", conflict.GetProperty("code").GetString());
+        Assert.Equal(originalId, conflict.GetProperty("endpointId").GetString());
+        var match = Assert.Single(conflict.GetProperty("matches").EnumerateArray());
+        Assert.Equal(first.name, match.GetProperty("name").GetString());
+        Assert.Equal("https://example.test/service/batches", match.GetProperty("url").GetString());
+        Assert.Equal(1, (await admin.GetFromJsonAsync<JsonElement>(route)).GetProperty("total").GetInt32());
+
+        var confirmed = await admin.PostAsJsonAsync(route + "?allowDuplicate=true", second);
+        Assert.Equal(HttpStatusCode.Created, confirmed.StatusCode);
+        var duplicate = await confirmed.Content.ReadFromJsonAsync<JsonObject>();
+        var newId = duplicate!["id"]!.GetValue<string>();
+        Assert.NotEqual(originalId, newId);
+        Assert.Equal(1, duplicate["version"]!.GetValue<int>());
+        duplicate["summary"] = "编辑副本";
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/endpoints/{newId}", duplicate)).StatusCode);
+        var thirdAttempt = await admin.PostAsJsonAsync(route, new { name = "第三条", first.method, first.path });
+        Assert.Equal(HttpStatusCode.Conflict, thirdAttempt.StatusCode);
+        var matches = (await thirdAttempt.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("matches");
+        Assert.Equal(new[] { first.name, second.name }.Order(), matches.EnumerateArray().Select(m => m.GetProperty("name").GetString()).Order());
+
+        await InitializeMcp(admin);
+        var byPath = await Tool(admin, "get_endpoint", new { projectKey = "sales", first.method, first.path });
+        Assert.Contains("接口 ID", byPath.GetProperty("error").GetString());
+        Assert.Equal(2, byPath.GetProperty("matches").GetArrayLength());
+        var sync = await Tool(admin, "sync_endpoints", new
+        {
+            projectKey = "sales", mode = "commit", items = new[] { new { endpoint = first, expectedVersion = 1 } },
+        });
+        Assert.Equal("conflict", sync.GetProperty("items")[0].GetProperty("status").GetString());
+        var byId = (await Tool(admin, "get_endpoint", new { id = originalId })).GetProperty("endpoint");
+        Assert.Equal(1, byId.GetProperty("version").GetInt32());
+        Assert.Equal(first.name, byId.GetProperty("name").GetString());
+    }
+
+    [Fact]
     public async Task McpSyncPreviewsThenCommitsRetriesAndSkipsWithoutAddingVersions()
     {
         using var app = new AuthApp();
