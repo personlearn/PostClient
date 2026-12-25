@@ -8,6 +8,8 @@ public sealed record DocumentWriteInput(string Title, string DocumentType, strin
     bool? IsPinned = null, int Version = 0, string? ChangeNote = null);
 public sealed record DocumentPinInput(int Version, bool IsPinned);
 public sealed record DocumentRestoreInput(int Version);
+public sealed record LocalFileWriteInput(string Name, string FileName, string? MimeType, string? Extension, long Size,
+    string? ModifiedAt = null, List<string>? Tags = null, bool? IsPinned = null, int Version = 0);
 
 public static class ProjectDocumentEndpoints
 {
@@ -42,6 +44,23 @@ public static class ProjectDocumentEndpoints
             catch (Exception ex) when (PersistenceErrors.IsConstraintViolation(ex)) { return ApiResults.Error("文档保存失败，请刷新后重试", 409); }
         });
 
+        projects.MapGet("/{projectId}/local-files", (string projectId, string? keyword, string[]? tags, bool? pinned,
+            ProjectRepository projectRepo, ProjectLocalFileRepository repo) =>
+        {
+            if (projectRepo.Get(projectId) is null) return ApiResults.Error("项目不存在", 404);
+            var result = repo.List(projectId, keyword, tags, pinned);
+            return Results.Ok(new { items = result.Items, total = result.Total });
+        });
+
+        projects.MapPost("/{projectId}/local-files", (string projectId, LocalFileWriteInput input,
+            ProjectRepository projectRepo, ProjectLocalFileRepository repo, AccessControl access, HttpRequest request) =>
+        {
+            if (projectRepo.Get(projectId) is null) return ApiResults.Error("项目不存在", 404);
+            if (ValidateLocalFile(input, creating: true) is { } error) return ApiResults.Error(error, 400);
+            var file = repo.Create(projectId, ToLocalFile(input), access.Current?.Username);
+            return Results.Created($"{request.PathBase}/api/local-files/{file.Id}", file);
+        });
+
         projects.MapGet("/{projectId}/tags", (string projectId, ProjectRepository projectRepo, ProjectDocumentRepository repo, AccessControl access) =>
         {
             if (projectRepo.Get(projectId) is null) return ApiResults.Error("项目不存在", 404);
@@ -51,6 +70,26 @@ public static class ProjectDocumentEndpoints
 
         app.MapGet("/api/documents/{id}", (string id, ProjectDocumentRepository repo) =>
             repo.Get(id) is { } document ? Results.Ok(document) : ApiResults.Error("文档不存在", 404));
+
+        app.MapGet("/api/local-files/{id}", (string id, ProjectLocalFileRepository repo) =>
+            repo.Get(id) is { } file ? Results.Ok(file) : ApiResults.Error("本地文件记录不存在", 404));
+
+        app.MapPut("/api/local-files/{id}", (string id, LocalFileWriteInput input, ProjectLocalFileRepository repo, AccessControl access) =>
+        {
+            if (ValidateLocalFile(input, creating: false) is { } error) return ApiResults.Error(error, 400);
+            var current = repo.Get(id);
+            if (current is null) return ApiResults.Error("本地文件记录不存在", 404);
+            var result = repo.Update(id, ToLocalFile(input, current), access.Current?.Username);
+            return result.Status switch
+            {
+                LocalFileUpdateStatus.NotFound => ApiResults.Error("本地文件记录不存在", 404),
+                LocalFileUpdateStatus.Conflict => Results.Json(new { error = "本地文件记录已被其他人修改，请刷新后重试", current = result.Current }, statusCode: 409),
+                _ => Results.Ok(result.File),
+            };
+        });
+
+        app.MapDelete("/api/local-files/{id}", (string id, ProjectLocalFileRepository repo) =>
+            repo.Delete(id) ? Results.NoContent() : ApiResults.Error("本地文件记录不存在", 404));
 
         app.MapPut("/api/documents/{id}", (string id, DocumentWriteInput input, ProjectDocumentRepository repo, AccessControl access) =>
         {
@@ -109,6 +148,24 @@ public static class ProjectDocumentEndpoints
                 _ => Results.Ok(result.Document),
             };
         });
+    }
+
+    private static ProjectLocalFile ToLocalFile(LocalFileWriteInput input, ProjectLocalFile? current = null) => new()
+    {
+        Name = input.Name, FileName = input.FileName, MimeType = input.MimeType, Extension = input.Extension,
+        Size = input.Size, ModifiedAt = input.ModifiedAt, Tags = input.Tags ?? current?.Tags ?? [],
+        IsPinned = input.IsPinned ?? current?.IsPinned ?? false, Version = input.Version,
+    };
+
+    private static string? ValidateLocalFile(LocalFileWriteInput input, bool creating)
+    {
+        if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > 200) return "文件名称需为 1–200 个字符";
+        if (string.IsNullOrWhiteSpace(input.FileName) || input.FileName.Trim().Length > 500) return "文件名需为 1–500 个字符";
+        if (input.Size < 0) return "文件大小不能为负数";
+        var tags = EndpointRules.NormalizeTags(input.Tags);
+        if (tags.Count > EndpointRules.MaxTags || tags.Any(t => t.Length > 50 || t.Any(char.IsControl))) return "标签不能超过 20 个，每个标签最多 50 个字符";
+        if (!creating && input.Version <= 0) return "缺少 version";
+        return null;
     }
 
     private static string? Validate(DocumentWriteInput input, bool creating)

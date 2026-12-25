@@ -46,6 +46,7 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
     public DbSet<EndpointRevision> EndpointRevisions => Set<EndpointRevision>();
     public DbSet<ProjectDocument> ProjectDocuments => Set<ProjectDocument>();
     public DbSet<ProjectDocumentRevision> ProjectDocumentRevisions => Set<ProjectDocumentRevision>();
+    public DbSet<ProjectLocalFile> ProjectLocalFiles => Set<ProjectLocalFile>();
     public DbSet<UserAccount> Users => Set<UserAccount>();
     public DbSet<UserProject> UserProjects => Set<UserProject>();
     public DbSet<AuthSetting> AuthSettings => Set<AuthSetting>();
@@ -140,6 +141,18 @@ public sealed class PostClientDbContext(DbContextOptions<PostClientDbContext> op
                 value => value.ToList()));
         documents.HasIndex(d => new { d.ProjectId, d.UpdatedAt }).HasDatabaseName("idx_documents_project_updated");
         documents.HasIndex(d => new { d.ProjectId, d.IsPinned, d.UpdatedAt }).HasDatabaseName("idx_documents_project_pinned");
+
+        var localFiles = model.Entity<ProjectLocalFile>();
+        localFiles.ToTable("project_local_files");
+        localFiles.HasKey(f => f.Id);
+        localFiles.HasOne<Project>().WithMany().HasForeignKey(f => f.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        localFiles.Property(f => f.Tags).HasColumnName("tags_json")
+            .HasConversion(value => JsonDefaults.Serialize(value), value => JsonDefaults.Deserialize<List<string>>(value) ?? new List<string>())
+            .Metadata.SetValueComparer(new ValueComparer<List<string>>(
+                (a, b) => JsonDefaults.Serialize(a) == JsonDefaults.Serialize(b),
+                value => JsonDefaults.Serialize(value).GetHashCode(),
+                value => value.ToList()));
+        localFiles.HasIndex(f => new { f.ProjectId, f.UpdatedAt }).HasDatabaseName("idx_project_local_files_project_updated");
 
         var documentRevisions = model.Entity<ProjectDocumentRevision>();
         documentRevisions.ToTable("project_document_revisions");

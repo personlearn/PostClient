@@ -7,6 +7,7 @@ import { errMsg, getProject, listProjectDocuments, listProjectTags } from '../ap
 import type { Project, ProjectDocumentSummary } from '../types'
 import { canEditDocuments } from '../session'
 import { formatTime } from '../markdown'
+import LocalFilesPanel from '../components/LocalFilesPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,6 +19,7 @@ const keyword = ref('')
 const documentType = ref('')
 const selectedTags = ref<string[]>([])
 const loading = ref(false)
+const activeTab = ref<'markdown' | 'files'>('markdown')
 const editable = computed(() => canEditDocuments(projectId.value))
 const types = [
   { value: 'requirement', label: '需求设计文档' },
@@ -63,20 +65,28 @@ onMounted(load)
       <el-select v-model="selectedTags" multiple filterable collapse-tags clearable placeholder="全部标签" style="width:220px" @change="onSearch"><el-option v-for="tag in tags" :key="tag" :label="tag" :value="tag" /></el-select>
       <span class="toolbar-spacer"></span><el-button text @click="load"><el-icon><Refresh /></el-icon></el-button>
     </div>
-    <div v-loading="loading" class="document-list">
-      <div v-for="document in documents" :key="document.id" class="document-row" @click="openDocument(document)">
-        <el-icon v-if="document.isPinned" class="document-pin"><Star /></el-icon>
-        <div class="document-main"><div class="document-title">{{ document.title }}</div><div class="document-meta">{{ typeLabel(document.documentType) }} · v{{ document.version }} · {{ formatTime(document.updatedAt) }}<span v-if="document.updatedBy"> · {{ document.updatedBy }}</span></div><div class="endpoint-labels"><el-tag v-for="tag in document.tags" :key="tag" size="small" type="info" effect="plain">{{ tag }}</el-tag></div></div>
-        <el-button text @click.stop="openDocument(document)">查看</el-button>
-      </div>
-      <el-empty v-if="!loading && !documents.length" description="暂无项目文档" />
-    </div>
+    <el-tabs v-model="activeTab" class="document-tabs">
+      <el-tab-pane label="Markdown 文档" name="markdown">
+        <div v-loading="loading" class="document-list">
+          <div v-for="document in documents" :key="document.id" class="document-row" @click="openDocument(document)">
+            <el-icon v-if="document.isPinned" class="document-pin"><Star /></el-icon>
+            <div class="document-main"><div class="document-title">{{ document.title }}</div><div class="document-meta">{{ typeLabel(document.documentType) }} · v{{ document.version }} · {{ formatTime(document.updatedAt) }}<span v-if="document.updatedBy"> · {{ document.updatedBy }}</span></div><div class="endpoint-labels"><el-tag v-for="tag in document.tags" :key="tag" size="small" type="info" effect="plain">{{ tag }}</el-tag></div></div>
+            <el-button text @click.stop="openDocument(document)">查看</el-button>
+          </div>
+          <el-empty v-if="!loading && !documents.length" description="暂无项目文档" />
+        </div>
+      </el-tab-pane>
+      <el-tab-pane label="本地文件" name="files">
+        <LocalFilesPanel :project-id="projectId" :editable="editable" :keyword="keyword" :tags="selectedTags" :available-tags="tags" @tags-changed="load" />
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
 <style scoped>
 .document-page { max-width: 1180px; margin: 0 auto; }
 .page-head { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; margin-bottom:18px; }
+.document-tabs { margin-top:4px; }
 .document-list { min-height:240px; }
 .document-row { display:flex; align-items:center; gap:12px; padding:18px 16px; border:1px solid var(--el-border-color-lighter); border-radius:10px; margin-bottom:10px; cursor:pointer; background:var(--el-bg-color); }
 .document-row:hover { border-color:var(--el-color-primary-light-5); box-shadow:0 2px 10px rgba(0,0,0,.04); }

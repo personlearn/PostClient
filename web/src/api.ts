@@ -93,6 +93,25 @@ export const getProjectDocumentRevision = (id: string, revisionId: number) => ht
 export const restoreProjectDocumentRevision = (id: string, revisionId: number, version: number) => http.post<import('./types').ProjectDocument>(`/documents/${id}/revisions/${revisionId}/restore`, { version }).then(r => r.data)
 export const listProjectTags = (projectId: string) => http.get<string[]>(`/projects/${projectId}/tags`).then(r => r.data)
 
+export interface LocalFileWritePayload {
+  name: string
+  fileName: string
+  mimeType?: string
+  extension?: string
+  size: number
+  modifiedAt?: string
+  tags?: string[]
+  isPinned?: boolean
+  version?: number
+}
+export const listProjectLocalFiles = (projectId: string, params?: { keyword?: string; tags?: string[]; pinned?: boolean }) =>
+  http.get<{ items: import('./types').ProjectLocalFile[]; total: number }>(`/projects/${projectId}/local-files`, { params, paramsSerializer: { indexes: null } }).then(r => r.data)
+export const createProjectLocalFile = (projectId: string, input: LocalFileWritePayload) =>
+  http.post<import('./types').ProjectLocalFile>(`/projects/${projectId}/local-files`, input).then(r => r.data)
+export const updateProjectLocalFile = (id: string, input: LocalFileWritePayload) =>
+  http.put<import('./types').ProjectLocalFile>(`/local-files/${id}`, input).then(r => r.data)
+export const deleteProjectLocalFile = (id: string) => http.delete(`/local-files/${id}`)
+
 // ---------------- 文档与导出 ----------------
 export const getProjectDoc = (id: string, mask = false, tags: string[] = [], environment?: string) =>
   http.get(`/projects/${id}/doc`, { params: { mask, tags, environment }, paramsSerializer: { indexes: null }, responseType: 'text', transformResponse: [(d) => d] }).then((r) => r.data as string)

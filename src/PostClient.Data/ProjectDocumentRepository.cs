@@ -141,8 +141,12 @@ public sealed class ProjectDocumentRepository(IDbContextFactory<PostClientDbCont
             .Where(d => d.ProjectId == projectId)
             .ToList()
             .SelectMany(d => d.Tags ?? []);
+        var localFileTags = db.ProjectLocalFiles.AsNoTracking()
+            .Where(f => f.ProjectId == projectId)
+            .ToList()
+            .SelectMany(f => f.Tags ?? []);
 
-        return endpointTags.Concat(documentTags)
+        return endpointTags.Concat(documentTags).Concat(localFileTags)
             .Where(t => !string.IsNullOrWhiteSpace(t))
             .Distinct(StringComparer.Ordinal)
             .OrderBy(t => t)

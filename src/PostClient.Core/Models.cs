@@ -81,6 +81,29 @@ public sealed class ProjectDocument
     public string? ChangeNote { get; set; }
 }
 
+public class ProjectLocalFile
+{
+    public string Id { get; set; } = "";
+    public string ProjectId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string? MimeType { get; set; }
+    public string? Extension { get; set; }
+    public long Size { get; set; }
+    public string? ModifiedAt { get; set; }
+    public List<string> Tags { get; set; } = [];
+    public bool IsPinned { get; set; }
+    public int Version { get; set; } = 1;
+    public string CreatedAt { get; set; } = "";
+    public string UpdatedAt { get; set; } = "";
+    public string? CreatedBy { get; set; }
+    public string? UpdatedBy { get; set; }
+}
+
+public class ProjectLocalFileSummary : ProjectLocalFile
+{
+}
+
 public sealed class ProjectDocumentSummary
 {
     public string Id { get; set; } = "";

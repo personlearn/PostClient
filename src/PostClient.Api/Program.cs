@@ -45,6 +45,7 @@ builder.Services.AddSingleton<IDbContextFactory<PostClientDbContext>>(db);
 builder.Services.AddSingleton<ProjectRepository>();
 builder.Services.AddSingleton<EndpointRepository>();
         builder.Services.AddSingleton<ProjectDocumentRepository>();
+builder.Services.AddSingleton<ProjectLocalFileRepository>();
 builder.Services.AddPostClientAuth(builder.Configuration, db);
 builder.Services.AddRateLimiter(options =>
 {

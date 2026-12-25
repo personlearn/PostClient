@@ -14,7 +14,7 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223111050_AllowDuplicateEndpointPaths";
+    public override string LastMigrationId => "20261225035349_ProjectLocalFiles";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -300,6 +300,82 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("project_document_revisions");
             });
 
+        modelBuilder.Entity("PostClient.Core.ProjectLocalFile", b =>
+            {
+                b.Property<string>("Id")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("id");
+
+                b.Property<string>("CreatedAt")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("CreatedBy")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("created_by");
+
+                b.Property<string>("Extension")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("extension");
+
+                b.Property<string>("FileName")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("file_name");
+
+                b.Property<bool>("IsPinned")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("is_pinned");
+
+                b.Property<string>("MimeType")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("mime_type");
+
+                b.Property<string>("ModifiedAt")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("modified_at");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("name");
+
+                b.Property<string>("ProjectId")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("project_id");
+
+                b.Property<long>("Size")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("size");
+
+                b.Property<string>("Tags")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("tags");
+
+                b.Property<string>("UpdatedAt")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("updated_at");
+
+                b.Property<string>("UpdatedBy")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("updated_by");
+
+                b.Property<int>("Version")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("version");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProjectId", "UpdatedAt")
+                    .HasDatabaseName("idx_project_local_files_project_updated");
+
+                b.ToTable("project_local_files");
+            });
+
         modelBuilder.Entity("PostClient.Core.UserAccount", b =>
             {
                 b.Property<string>("Id")
@@ -490,6 +566,15 @@ partial class PostClientDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("PostClient.Core.ProjectDocument", null)
                     .WithMany()
                     .HasForeignKey("DocumentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("PostClient.Core.ProjectLocalFile", b =>
+            {
+                b.HasOne("PostClient.Core.Project", null)
+                    .WithMany()
+                    .HasForeignKey("ProjectId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

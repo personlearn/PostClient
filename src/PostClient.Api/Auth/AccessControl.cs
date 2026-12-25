@@ -100,7 +100,7 @@ public static class AuthRegistration
 
 public sealed class AccessMiddleware(RequestDelegate next)
 {
-    public async Task InvokeAsync(HttpContext ctx, AccessControl access, EndpointRepository endpoints, ProjectDocumentRepository documents)
+    public async Task InvokeAsync(HttpContext ctx, AccessControl access, EndpointRepository endpoints, ProjectDocumentRepository documents, ProjectLocalFileRepository localFiles)
     {
         var path = ctx.Request.Path;
         if (!path.StartsWithSegments("/api") && !path.StartsWithSegments("/mcp"))
@@ -134,7 +134,8 @@ public sealed class AccessMiddleware(RequestDelegate next)
             var route = (ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText?.TrimEnd('/');
             var variablesRoute = route is "/api/projects/{projectId}/variables/{name}";
             var resolvingVariables = ctx.Request.Method == "POST" && route == "/api/projects/{projectId}/variables/resolve";
-            var documentsRoute = route?.Contains("/documents", StringComparison.Ordinal) == true;
+            var documentsRoute = route?.Contains("/documents", StringComparison.Ordinal) == true
+                || route?.Contains("/local-files", StringComparison.Ordinal) == true;
             var projectMutation = mutation && (route is "/api/projects" or "/api/projects/{id}" || variablesRoute);
             if (documentsRoute)
             {
@@ -154,6 +155,12 @@ public sealed class AccessMiddleware(RequestDelegate next)
             var id = ctx.Request.RouteValues["id"]?.ToString();
             if (id is not null && documents.Get(id) is { } document &&
                 !await AuthorizeDocuments(ctx, user, document.ProjectId, mutation)) return;
+        }
+        if (path.StartsWithSegments("/api/local-files"))
+        {
+            var id = ctx.Request.RouteValues["id"]?.ToString();
+            if (id is not null && localFiles.Get(id) is { } file &&
+                !await AuthorizeDocuments(ctx, user, file.ProjectId, mutation)) return;
         }
         if (path.StartsWithSegments("/api/endpoints"))
         {

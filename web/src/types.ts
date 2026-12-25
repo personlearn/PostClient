@@ -120,6 +120,24 @@ export interface ProjectDocument extends ProjectDocumentSummary {
   changeNote?: string
 }
 
+export interface ProjectLocalFile {
+  id: string
+  projectId: string
+  name: string
+  fileName: string
+  mimeType?: string
+  extension?: string
+  size: number
+  modifiedAt?: string
+  tags: string[]
+  isPinned: boolean
+  version: number
+  createdAt: string
+  updatedAt: string
+  createdBy?: string
+  updatedBy?: string
+}
+
 export interface ProjectDocumentRevision {
   id: number
   documentId: string

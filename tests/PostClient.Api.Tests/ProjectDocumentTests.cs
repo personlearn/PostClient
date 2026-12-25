@@ -97,6 +97,44 @@ public sealed partial class AuthTests
     }
 
     [Fact]
+    public async Task LocalFileMetadataUsesDocumentPermissionAndSharedTagsWithoutUploadingContent()
+    {
+        using var app = new AuthApp();
+        using var admin = (await Login(app)).Client;
+        var project = await CreateProject(admin, "local-files");
+        var projectId = project.GetProperty("id").GetString()!;
+        var path = $"/api/projects/{projectId}/local-files";
+        var created = await admin.PostAsJsonAsync(path, new
+        {
+            name = "设计文档", fileName = "设计文档.docx",
+            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            extension = "docx", size = 12345, modifiedAt = "2026-12-25T00:00:00Z", tags = new[] { "本地资料" },
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var file = await created.Content.ReadFromJsonAsync<JsonElement>();
+        var id = file.GetProperty("id").GetString()!;
+        Assert.Equal("设计文档.docx", file.GetProperty("fileName").GetString());
+        Assert.False(file.TryGetProperty("content", out _));
+        Assert.False(file.TryGetProperty("path", out _));
+
+        var listed = await admin.GetFromJsonAsync<JsonElement>(path + "?tags=%E6%9C%AC%E5%9C%B0%E8%B5%84%E6%96%99");
+        Assert.Equal(1, listed.GetProperty("total").GetInt32());
+        var tags = await admin.GetFromJsonAsync<string[]>($"/api/projects/{projectId}/tags");
+        Assert.Contains("本地资料", tags!);
+
+        var outsiderResponse = await admin.PostAsJsonAsync("/api/users", new
+        {
+            username = "local-file-outsider", password = "test-password", role = "user", enabled = true,
+            projectIds = new[] { projectId }, editableProjectIds = Array.Empty<string>(),
+            documentProjectIds = Array.Empty<string>(), editableDocumentProjectIds = Array.Empty<string>(),
+        });
+        Assert.Equal(HttpStatusCode.Created, outsiderResponse.StatusCode);
+        using var outsider = (await Login(app, "local-file-outsider", "test-password")).Client;
+        Assert.Equal(HttpStatusCode.Forbidden, (await outsider.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/local-files/{id}")).StatusCode);
+    }
+
+    [Fact]
     public async Task ProjectTagsMergeEndpointAndDocumentTagsWithoutServerError()
     {
         using var app = new AuthApp();
