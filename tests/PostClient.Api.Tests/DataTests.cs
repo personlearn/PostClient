@@ -120,7 +120,7 @@ public sealed class DataTests
         var repo = new EndpointRepository(db);
         var first = repo.Create(project.Id, Endpoint("/first"));
         var original = repo.ListRevisions(first.Id).Single();
-        first.Name = "已编辑";
+        first.Description = "已编辑";
         var updated = repo.Update(first.Id, first);
         Assert.Equal(UpdateStatus.Ok, updated.Status);
         Assert.Equal(2, updated.Endpoint!.Version);
@@ -165,9 +165,9 @@ public sealed class DataTests
         Assert.Equal(new ImportResult(1, 2, 0), repo.Import(project.Id,
             [Endpoint("/existing", "更新"), Endpoint("/new", "新增"), Endpoint("/new", "同批次更新")], replace: false));
         Assert.Equal(original.Id, repo.GetByPath(project.Id, "POST", "/existing")!.Id);
-        Assert.Equal(2, repo.Get(original.Id)!.Version);
+        Assert.Equal(1, repo.Get(original.Id)!.Version);
         Assert.Equal("同批次更新", repo.GetByPath(project.Id, "POST", "/new")!.Name);
-        Assert.Equal(2, repo.ListRevisions(original.Id).Count);
+        Assert.Single(repo.ListRevisions(original.Id));
         Assert.Equal(new ImportResult(1, 0, 2), repo.Import(project.Id, [Endpoint("/replacement")], replace: true));
         Assert.Empty(repo.ListRevisions(original.Id));
         Assert.Equal("/replacement", repo.ListDetails(project.Id).Single().Path);
@@ -240,8 +240,8 @@ public sealed class DataTests
         var project = Project(db);
         var repo = new EndpointRepository(db);
         var original = repo.Create(project.Id, Endpoint("/concurrent"));
-        var left = repo.Get(original.Id)!; left.Name = "left";
-        var right = repo.Get(original.Id)!; right.Name = "right";
+        var left = repo.Get(original.Id)!; left.Description = "left";
+        var right = repo.Get(original.Id)!; right.Description = "right";
         var results = await Task.WhenAll(Task.Run(() => repo.Update(original.Id, left)), Task.Run(() => repo.Update(original.Id, right)));
         Assert.Single(results, r => r.Status == UpdateStatus.Ok);
         Assert.Single(results, r => r.Status == UpdateStatus.Conflict);

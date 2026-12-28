@@ -303,7 +303,7 @@ public sealed partial class AuthTests
         Assert.Equal(2, updated.GetProperty("tags").GetArrayLength());
         var cleared = await Tool(admin, "update_endpoint", new
         {
-            endpoint = new { id = item.GetProperty("id").GetString(), name = "Updated", method = "GET", path = "/included", version = 2, tags = Array.Empty<string>() },
+            endpoint = new { id = item.GetProperty("id").GetString(), name = "Updated", method = "GET", path = "/included", version = 1, tags = Array.Empty<string>() },
         });
         Assert.Empty(cleared.GetProperty("endpoint").GetProperty("tags").EnumerateArray());
         var restore = await admin.PostAsJsonAsync($"{endpointPath}/revisions/{revisionId}/restore", new { });

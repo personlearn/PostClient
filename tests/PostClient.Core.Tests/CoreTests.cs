@@ -367,6 +367,36 @@ public class MarkdownTests
     }
 
     [Fact]
+    public void EndpointMarkdown_GeneratesResponseFieldsFromSchema()
+    {
+        var endpoint = new EndpointDetail
+        {
+            Name = "发票查询", Method = "GET", Path = "/invoices",
+            Responses = [new ResponseDef
+            {
+                Status = 200, Description = "成功",
+                Schema = JsonNode.Parse("""{"type":"object","properties":{"code":{"type":"integer","description":"业务响应码"},"data":{"type":"object","properties":{"invoiceId":{"type":"integer","description":"发票主表 ID"}}}},"required":["code"]}"""),
+                Example = JsonNode.Parse("""{"code":200,"data":{"invoiceId":2001}}""")
+            }]
+        };
+        var markdown = MarkdownExporter.Endpoint(null, endpoint);
+        Assert.Contains("| code | integer | 是 | 业务响应码 |", markdown);
+        Assert.Contains("| data | object | 否 | — |", markdown);
+        Assert.Contains("| data.invoiceId | integer | 否 | 发票主表 ID |", markdown);
+        Assert.Contains("\n{\n  \"code\": 200", markdown);
+    }
+
+    [Fact]
+    public void SchemaJson_NormalizesLegacySchemaStringsAndRejectsInvalidJson()
+    {
+        var legacy = JsonValue.Create("{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"integer\"}}}");
+        Assert.True(SchemaJson.TryNormalizeSchema(legacy, out var normalized, out var error), error);
+        Assert.IsType<JsonObject>(normalized);
+        Assert.False(SchemaJson.TryNormalizeSchema(JsonValue.Create("{bad"), out _, out var invalid));
+        Assert.Contains("合法 JSON", invalid);
+    }
+
+    [Fact]
     public void EndpointMarkdown_MaskSecrets()
     {
         var md = MarkdownExporter.Endpoint(null, SampleEndpoint(), 2, new MarkdownOptions { MaskSecrets = true });

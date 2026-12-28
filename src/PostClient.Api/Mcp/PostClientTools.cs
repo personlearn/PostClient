@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using PostClient.Core;
 using PostClient.Core.Curl;
 using PostClient.Core.Markdown;
+using PostClient.Core.Schema;
 using PostClient.Data;
 using PostClient.Api.Auth;
 
@@ -259,9 +260,9 @@ public sealed partial class PostClientTools
         }
     }
 
-    [McpServerTool(Name = "update_endpoint"), Description("更新接口。必须提供接口 id 和当前 version（乐观锁）；建议先 get_endpoint 获取最新定义，修改后整体提交。version 过期时返回 current。group 表示分组（旧 tag 为别名），tags 表示标签数组。changeNote 随版本保存。成功返回 { endpoint: 完整定义, projectKey, projectName, baseUrl }。")]
+    [McpServerTool(Name = "update_endpoint"), Description("更新接口。必须提供接口 id 和当前 version（乐观锁）。默认提交完整 endpoint；也可在 endpoint.patch 中只提交需要修改的字段，未出现的字段保持原值，responses 按 status 合并；仅修改名称、分组、标签、状态或排序等元数据时保留当前版本，不新增历史快照。version 过期时返回结构化冲突信息和 currentEndpoint。group 表示分组（旧 tag 为别名），tags 表示标签数组。changeNote 随版本保存。成功返回 { endpoint: 完整定义, projectKey, projectName, baseUrl }。")]
     public string UpdateEndpoint(
-        [Description("完整接口定义，必须包含 id 和 version。tags 省略时保留，空数组清除标签")]
+        [Description("完整接口定义，必须包含 id 和 version；可选 patch 进行局部更新。tags 省略时保留，空数组清除标签")]
         EndpointWriteInput endpoint,
         [Description("可选：分组名，优先于旧 tag，空字符串清除分组")] string? group = null,
         [Description("可选：分组名旧别名，有 group 时以 group 为准")] string? tag = null,
@@ -277,6 +278,12 @@ public sealed partial class PostClientTools
         if (_access.GetEndpointEditDenial(existing.ProjectId) is { } denial) return Error(denial);
         if (endpoint.Version <= 0) return Error("缺少 version：请先调用 get_endpoint 获取最新版本号");
 
+        if (endpoint.Patch is not null)
+        {
+            if (!TryApplyPatch(existing, endpoint, out var patched, out var patchError)) return Error(patchError!);
+            endpoint = patched!;
+        }
+
         ApplyClassification(endpoint, endpoint.Group, group, tag, tags);
         changeNote ??= endpoint.ChangeNote;
         if (EndpointWriteInput.ValidateNote(changeNote) is { } noteError) return Error(noteError);
@@ -288,8 +295,14 @@ public sealed partial class PostClientTools
             UpdateStatus.NotFound => Error($"接口不存在：{endpoint.Id}"),
             UpdateStatus.Conflict => JsonDefaults.Serialize(new
             {
-                error = $"版本冲突：提交的 version={endpoint.Version} 已过期，当前最新 version={r.Current?.Version}。请基于 current 合并修改后重试",
+                code = "VERSION_CONFLICT",
+                message = "接口版本已变化，请重新读取后更新",
+                error = $"版本冲突：提交的 version={endpoint.Version} 已过期，当前最新 version={r.Current?.Version}。请基于 currentEndpoint 合并修改后重试",
+                currentVersion = r.Current?.Version,
+                submittedVersion = endpoint.Version,
+                currentEndpoint = r.Current is { } currentEndpoint ? EndpointProjection(currentEndpoint, maskSecrets) : null,
                 current = r.Current is { } current ? EndpointProjection(current, maskSecrets) : null,
+                changedFields = r.Current is { } latest ? ChangedFieldsForConflict(latest, endpoint) : Array.Empty<string>(),
             }),
             UpdateStatus.Duplicate => Error("同一项目下已存在相同请求方法和路径的接口"),
             _ => EndpointResult(r.Endpoint!, _projects.Get(existing.ProjectId), maskSecrets),
@@ -311,6 +324,101 @@ public sealed partial class PostClientTools
         return _endpoints.Delete(id)
             ? JsonDefaults.Serialize(new { deleted = true, id })
             : Error($"接口不存在：{id}");
+    }
+
+    private static bool TryApplyPatch(EndpointDetail existing, EndpointWriteInput submitted, out EndpointWriteInput? result, out string? error)
+    {
+        result = null; error = null;
+        var node = JsonSerializer.SerializeToNode(existing, JsonDefaults.Options)?.AsObject();
+        if (node is null) { error = "无法读取当前接口定义"; return false; }
+        var patch = submitted.Patch!;
+        foreach (var item in patch)
+        {
+            var name = item.Key.ToLowerInvariant();
+            switch (name)
+            {
+                case "group":
+                    node["tag"] = item.Value?.DeepClone();
+                    break;
+                case "tag":
+                    node["tag"] = item.Value?.DeepClone();
+                    break;
+                case "request":
+                    if (item.Value is not JsonObject requestPatch) { error = "patch.request 必须是对象"; return false; }
+                    MergeObject(node["request"] as JsonObject ?? new JsonObject(), requestPatch, out var mergedRequest);
+                    node["request"] = mergedRequest;
+                    break;
+                case "responses":
+                    if (item.Value is not JsonArray responsePatch) { error = "patch.responses 必须是数组"; return false; }
+                    if (!MergeResponses(node["responses"] as JsonArray ?? new JsonArray(), responsePatch, out var mergedResponses, out error)) return false;
+                    node["responses"] = mergedResponses;
+                    break;
+                case "name": case "method": case "path": case "summary": case "description": case "status": case "sortorder": case "tags":
+                    node[CanonicalProperty(name)] = item.Value?.DeepClone();
+                    break;
+                case "changenote":
+                    if (item.Value is null) submitted.ChangeNote = null;
+                    else if (item.Value is JsonValue changeNoteValue && changeNoteValue.TryGetValue<string>(out var note)) submitted.ChangeNote = note;
+                    else { error = "patch.changeNote 必须是字符串"; return false; }
+                    break;
+                default:
+                    error = $"patch 不支持字段：{item.Key}";
+                    return false;
+            }
+        }
+        try
+        {
+            result = JsonSerializer.Deserialize<EndpointWriteInput>(node.ToJsonString(), JsonDefaults.Options);
+            if (result is null) { error = "patch 合并后无法读取接口定义"; return false; }
+            result.Id = submitted.Id; result.Version = submitted.Version; result.ChangeNote = submitted.ChangeNote;
+            result.Group = node["tag"]?.GetValue<string>(); result.Patch = null;
+            return true;
+        }
+        catch (Exception ex) { error = $"patch 合并失败：{ex.Message}"; return false; }
+    }
+
+    private static string CanonicalProperty(string name) => name switch
+    {
+        "sortorder" => "sortOrder",
+        _ => name,
+    };
+
+    private static void MergeObject(JsonObject current, JsonObject patch, out JsonObject merged)
+    {
+        merged = current;
+        foreach (var item in patch)
+        {
+            if (item.Value is JsonObject patchObject && merged[item.Key] is JsonObject currentObject)
+                MergeObject(currentObject, patchObject, out var child);
+            else
+                merged[item.Key] = item.Value?.DeepClone();
+        }
+    }
+
+    private static bool MergeResponses(JsonArray current, JsonArray patch, out JsonArray merged, out string? error)
+    {
+        merged = patch.Count == 0 ? new JsonArray() : current; error = null;
+        if (patch.Count == 0) return true;
+        foreach (var item in patch)
+        {
+            if (item is not JsonObject responsePatch || responsePatch["status"] is null) { error = "patch.responses 每项必须包含 status"; return false; }
+            int status;
+            try { status = responsePatch["status"]!.GetValue<int>(); }
+            catch { error = "patch.responses.status 必须是整数"; return false; }
+            var existing = current.OfType<JsonObject>().FirstOrDefault(x => x["status"]?.GetValue<int>() == status);
+            if (existing is null) merged.Add(responsePatch.DeepClone());
+            else MergeObject(existing, responsePatch, out _);
+        }
+        return true;
+    }
+
+    private static string[] ChangedFieldsForConflict(EndpointDetail current, EndpointDetail submitted)
+    {
+        var a = JsonSerializer.SerializeToNode(current, JsonDefaults.Options)?.AsObject();
+        var b = JsonSerializer.SerializeToNode(submitted, JsonDefaults.Options)?.AsObject();
+        if (a is null || b is null) return Array.Empty<string>();
+        var fields = new[] { "name", "method", "path", "tag", "tags", "summary", "description", "status", "sortOrder", "request", "responses" };
+        return fields.Where(field => !JsonNode.DeepEquals(a[field], b[field])).ToArray();
     }
 
     private static object SummaryProjection(EndpointSummary s) => new
@@ -374,6 +482,7 @@ public sealed partial class PostClientTools
     {
         var json = JsonSerializer.SerializeToNode(endpoint, JsonDefaults.Options)!.AsObject();
         if (endpoint.Tag is not null) json["group"] = endpoint.Tag;
+        NormalizeProjectedJson(json);
         if (!maskSecrets) return json;
 
         if (json["request"] is JsonObject request)
@@ -388,6 +497,21 @@ public sealed partial class PostClientTools
         if (json["responses"] is JsonArray responses)
             foreach (var response in responses) MaskHeaders(response?["headers"]);
         return json;
+    }
+
+    private static void NormalizeProjectedJson(JsonObject json)
+    {
+        if (json["request"] is JsonObject request && request["body"] is JsonObject body)
+        {
+            body["schema"] = SchemaJson.NormalizeForRead(body["schema"]);
+            body["example"] = SchemaJson.NormalizeExample(body["example"]);
+        }
+        if (json["responses"] is JsonArray responses)
+            foreach (var response in responses.OfType<JsonObject>())
+            {
+                response["schema"] = SchemaJson.NormalizeForRead(response["schema"]);
+                response["example"] = SchemaJson.NormalizeExample(response["example"]);
+            }
     }
 
     private static void MaskHeaders(JsonNode? headers)

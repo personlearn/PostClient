@@ -192,4 +192,78 @@ public sealed partial class AuthTests
         Assert.Equal("拜访八步骤", result.GetProperty("items")[0].GetProperty("title").GetString());
     }
 
+
+    [Fact]
+    public async Task GetProjectDocumentSupportsSectionKeywordAndCharacterLimit()
+    {
+        using var app = new AuthApp();
+        using var admin = (await Login(app)).Client;
+        var project = await CreateProject(admin, "document-sections");
+        var projectId = project.GetProperty("id").GetString()!;
+        var userResponse = await admin.PostAsJsonAsync("/api/users", new
+        {
+            username = "section-reader", password = "test-password", role = "user", enabled = true,
+            projectIds = new[] { projectId }, editableProjectIds = Array.Empty<string>(),
+            documentProjectIds = new[] { projectId }, editableDocumentProjectIds = Array.Empty<string>(),
+        });
+        Assert.Equal(HttpStatusCode.Created, userResponse.StatusCode);
+        using var client = (await Login(app, "section-reader", "test-password")).Client;
+        await InitializeMcp(admin);
+        var created = await Tool(admin, "create_project_document", new
+        {
+            projectKey = "document-sections", title = "接口设计", documentType = "reference",
+            content = "# 总览\n\n摘要\n\n## 6. 冲预付申请主表\n\nDistributorCode 是经销商编码。\n\n### 字段\n\ninvoiceId 是发票 ID。\n\n## 7. 其他\n\n其他内容。"
+        });
+        await InitializeMcp(client);
+        var id = created.GetProperty("document").GetProperty("id").GetString()!;
+        var section = await Tool(client, "get_project_document", new { id, section = "6. 冲预付申请主表", includeMetadata = true });
+        Assert.True(section.TryGetProperty("document", out _), section.GetRawText());
+        var sectionContent = section.GetProperty("document").GetProperty("content").GetString()!;
+        Assert.Contains("DistributorCode", sectionContent);
+        Assert.DoesNotContain("## 7. 其他", sectionContent);
+        Assert.Equal("## 6. 冲预付申请主表", section.GetProperty("metadata").GetProperty("matchedSection").GetString());
+
+        var keyword = await Tool(client, "get_project_document", new { id, keyword = "invoiceId", maxChars = 10 });
+        Assert.True(keyword.GetProperty("truncated").GetBoolean());
+        Assert.True(keyword.GetProperty("document").GetProperty("content").GetString()!.Length <= 10);
+    }
+
+    [Fact]
+    public async Task DocumentMetadataOnlyChangesDoNotCreateNewVersion()
+    {
+        using var app = new AuthApp();
+        using var admin = (await Login(app)).Client;
+        var project = await CreateProject(admin, "document-metadata-version");
+        var projectId = project.GetProperty("id").GetString()!;
+        var createResponse = await admin.PostAsJsonAsync($"/api/projects/{projectId}/documents", new
+        {
+            title = "原标题", documentType = "reference", content = "# 正文",
+            tags = new[] { "原标签" }, isPinned = false,
+        });
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var id = created.GetProperty("id").GetString()!;
+
+        var metadataUpdate = await admin.PutAsJsonAsync($"/api/documents/{id}", new
+        {
+            title = "新标题", documentType = "reference", content = "# 正文",
+            tags = new[] { "新标签" }, isPinned = true, version = 1,
+        });
+        Assert.Equal(HttpStatusCode.OK, metadataUpdate.StatusCode);
+        var metadataResult = await metadataUpdate.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, metadataResult.GetProperty("version").GetInt32());
+        var metadataHistory = await admin.GetFromJsonAsync<JsonElement[]>($"/api/documents/{id}/revisions");
+        Assert.Single(metadataHistory!);
+
+        var contentUpdate = await admin.PutAsJsonAsync($"/api/documents/{id}", new
+        {
+            title = "新标题", documentType = "reference", content = "# 正文已修改",
+            tags = new[] { "新标签" }, isPinned = true, version = 1,
+        });
+        Assert.Equal(HttpStatusCode.OK, contentUpdate.StatusCode);
+        var contentResult = await contentUpdate.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, contentResult.GetProperty("version").GetInt32());
+        var contentHistory = await admin.GetFromJsonAsync<JsonElement[]>($"/api/documents/{id}/revisions");
+        Assert.Equal(new[] { 2, 1 }, contentHistory!.Select(item => item.GetProperty("version").GetInt32()));
+    }
 }

@@ -248,4 +248,104 @@ public sealed partial class AuthTests
         Assert.Equal("API note", (await Tool(viewer, "list_endpoint_revisions", new { id })).GetProperty("revisions")[0].GetProperty("changeNote").GetString());
         Assert.Contains("无权", (await Tool(outsider, "list_endpoint_revisions", new { id })).GetProperty("error").GetString());
     }
+    [Fact]
+    public async Task McpPatchUpdatePreservesFieldsAndNormalizesLegacySchemas()
+    {
+        using var app = new AuthApp();
+        using var admin = (await Login(app)).Client;
+        await CreateProject(admin, "schema-patch");
+        await InitializeMcp(admin);
+
+        var created = await Tool(admin, "create_endpoint", new
+        {
+            projectKey = "schema-patch",
+            endpoint = new
+            {
+                name = "发票查询", method = "POST", path = "/invoices/query",
+                request = new { body = new { type = "json", schema = new { type = "object", properties = new { query = new { type = "string" } } } } },
+                responses = new[] { new
+                {
+                    status = 200, description = "成功",
+                    schema = "{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"integer\",\"description\":\"业务响应码\"}}}",
+                    example = "{\"code\":200}"
+                } }
+            }
+        });
+        var initial = created.GetProperty("endpoint");
+        Assert.Equal(JsonValueKind.Object, initial.GetProperty("responses")[0].GetProperty("schema").ValueKind);
+        Assert.Equal(JsonValueKind.Object, initial.GetProperty("responses")[0].GetProperty("example").ValueKind);
+        var id = initial.GetProperty("id").GetString()!;
+        var version = initial.GetProperty("version").GetInt32();
+
+        var updated = await Tool(admin, "update_endpoint", new
+        {
+            endpoint = new
+            {
+                id, version,
+                patch = new { responses = new[] { new { status = 200, description = "查询成功" } } }
+            }
+        });
+        var current = updated.GetProperty("endpoint");
+        Assert.Equal("发票查询", current.GetProperty("name").GetString());
+        Assert.Equal("POST", current.GetProperty("method").GetString());
+        Assert.Equal("查询成功", current.GetProperty("responses")[0].GetProperty("description").GetString());
+        Assert.Equal("业务响应码", current.GetProperty("responses")[0].GetProperty("schema").GetProperty("properties").GetProperty("code").GetProperty("description").GetString());
+
+        var stale = await Tool(admin, "update_endpoint", new
+        {
+            endpoint = new { id, version, patch = new { description = "过期修改" } }
+        });
+        Assert.Equal("VERSION_CONFLICT", stale.GetProperty("code").GetString());
+        Assert.Equal(2, stale.GetProperty("currentVersion").GetInt32());
+        Assert.Equal(1, stale.GetProperty("submittedVersion").GetInt32());
+        Assert.True(stale.GetProperty("currentEndpoint").ValueKind == JsonValueKind.Object);
+        Assert.Contains("description", stale.GetProperty("changedFields").EnumerateArray().Select(x => x.GetString()));
+
+        var invalid = await Tool(admin, "create_endpoint", new
+        {
+            projectKey = "schema-patch",
+            endpoint = new { name = "非法响应", method = "GET", path = "/invalid", responses = new[] { new { status = 200, schema = "{bad" } } }
+        });
+        Assert.Contains("Schema", invalid.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task EndpointMetadataOnlyChangesDoNotCreateNewVersion()
+    {
+        using var app = new AuthApp();
+        using var admin = (await Login(app)).Client;
+        var project = await CreateProject(admin, "endpoint-metadata-version");
+        var projectId = project.GetProperty("id").GetString()!;
+        var route = $"/api/projects/{projectId}/endpoints";
+        var createdResponse = await admin.PostAsJsonAsync(route, new
+        {
+            name = "原名称", method = "GET", path = "/metadata", summary = "原标题",
+            tag = "原分组", tags = new[] { "原标签" }, description = "接口正文",
+        });
+        Assert.Equal(HttpStatusCode.Created, createdResponse.StatusCode);
+        var created = await createdResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var id = created.GetProperty("id").GetString()!;
+
+        var metadataUpdate = await admin.PutAsJsonAsync($"/api/endpoints/{id}", new
+        {
+            name = "新名称", method = "GET", path = "/metadata", summary = "原标题",
+            tag = "新分组", tags = new[] { "新标签" }, description = "接口正文", version = 1,
+        });
+        Assert.Equal(HttpStatusCode.OK, metadataUpdate.StatusCode);
+        var metadataResult = await metadataUpdate.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, metadataResult.GetProperty("version").GetInt32());
+        var metadataHistory = await admin.GetFromJsonAsync<JsonElement[]>($"/api/endpoints/{id}/revisions");
+        Assert.Single(metadataHistory!);
+
+        var contentUpdate = await admin.PutAsJsonAsync($"/api/endpoints/{id}", new
+        {
+            name = "新名称", method = "GET", path = "/metadata", summary = "原标题",
+            tag = "新分组", tags = new[] { "新标签" }, description = "接口正文已修改", version = 1,
+        });
+        Assert.Equal(HttpStatusCode.OK, contentUpdate.StatusCode);
+        var contentResult = await contentUpdate.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, contentResult.GetProperty("version").GetInt32());
+        var contentHistory = await admin.GetFromJsonAsync<JsonElement[]>($"/api/endpoints/{id}/revisions");
+        Assert.Equal(new[] { 2, 1 }, contentHistory!.Select(item => item.GetProperty("version").GetInt32()));
+    }
 }

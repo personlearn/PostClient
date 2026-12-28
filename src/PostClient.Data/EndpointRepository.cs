@@ -118,10 +118,13 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         var changesPath = current.Method != input.Method || current.Path != input.Path;
         if ((changesPath || requireUniquePath) && MatchPath(db.Endpoints, current.ProjectId, input.Method, input.Path).Any(e => e.Id != id))
             return new(UpdateStatus.Duplicate, null, current);
-        var updated = BuildForWrite(id, current.ProjectId, input, current.Version + 1, current.CreatedAt, Clock.NowIso());
+        var now = Clock.NowIso();
+        var updated = BuildForWrite(id, current.ProjectId, input, current.Version + 1, current.CreatedAt, now);
         updated.Tags = input.Tags ?? current.Tags;
+        var contentChanged = HasContentChanges(current, updated);
+        if (!contentChanged) updated.Version = current.Version;
         db.Entry(current).CurrentValues.SetValues(updated);
-        AddRevision(db, updated, changeNote, changedBy);
+        if (contentChanged) AddRevision(db, updated, changeNote, changedBy);
         try { db.SaveChanges(); }
         catch (DbUpdateConcurrencyException)
         {
@@ -131,6 +134,14 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
         transaction.Commit();
         return new(UpdateStatus.Ok, updated, null);
     }
+
+    private static bool HasContentChanges(EndpointDetail current, EndpointDetail updated) =>
+        !string.Equals(current.Method, updated.Method, StringComparison.Ordinal)
+        || !string.Equals(current.Path, updated.Path, StringComparison.Ordinal)
+        || !string.Equals(current.Summary, updated.Summary, StringComparison.Ordinal)
+        || !string.Equals(current.Description, updated.Description, StringComparison.Ordinal)
+        || !string.Equals(JsonDefaults.Serialize(current.Request), JsonDefaults.Serialize(updated.Request), StringComparison.Ordinal)
+        || !string.Equals(JsonDefaults.Serialize(current.Responses), JsonDefaults.Serialize(updated.Responses), StringComparison.Ordinal);
 
     public bool Delete(string id)
     {
@@ -187,9 +198,20 @@ public sealed class EndpointRepository(IDbContextFactory<PostClientDbContext> fa
             var endpoint = BuildForWrite(existing?.Id ?? IdGen.NewId(), projectId, item,
                 (existing?.Version ?? 0) + 1, existing?.CreatedAt ?? now, now);
             endpoint.Tags = item.Tags ?? existing?.Tags ?? [];
-            if (existing is null) { db.Endpoints.Add(endpoint); created++; }
-            else { db.Entry(existing).CurrentValues.SetValues(endpoint); updated++; }
-            AddRevision(db, endpoint, changeNote: null, changedBy);
+            if (existing is null)
+            {
+                db.Endpoints.Add(endpoint);
+                AddRevision(db, endpoint, changeNote: null, changedBy);
+                created++;
+            }
+            else
+            {
+                var contentChanged = HasContentChanges(existing, endpoint);
+                if (!contentChanged) endpoint.Version = existing.Version;
+                db.Entry(existing).CurrentValues.SetValues(endpoint);
+                if (contentChanged) AddRevision(db, endpoint, changeNote: null, changedBy);
+                updated++;
+            }
             db.SaveChanges();
             db.ChangeTracker.Clear();
         }

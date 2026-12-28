@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using PostClient.Core.Schema;
 
 namespace PostClient.Core;
 
@@ -116,6 +117,9 @@ public static class EndpointRules
                 body.ContentType = string.IsNullOrWhiteSpace(body.ContentType) ? "application/json" : body.ContentType!.Trim();
                 body.Fields = null;
                 body.RawText = null;
+                if (!SchemaJson.TryNormalizeSchema(body.Schema, out var requestSchema, out var requestSchemaError)) return $"请求体 Schema 校验失败：{requestSchemaError}";
+                body.Schema = requestSchema;
+                body.Example = SchemaJson.NormalizeExample(body.Example);
                 break;
             case "urlencoded":
                 body.ContentType = string.IsNullOrWhiteSpace(body.ContentType) ? "application/x-www-form-urlencoded" : body.ContentType!.Trim();
@@ -153,6 +157,9 @@ public static class EndpointRules
             r.Description = (r.Description ?? "").Trim();
             r.Headers = CleanParams(r.Headers, keepEmptyName: false);
             r.RawText = string.IsNullOrWhiteSpace(r.RawText) ? null : r.RawText;
+            if (!SchemaJson.TryNormalizeSchema(r.Schema, out var responseSchema, out var responseSchemaError)) return $"响应 {r.Status} Schema 校验失败：{responseSchemaError}";
+            r.Schema = responseSchema;
+            r.Example = SchemaJson.NormalizeExample(r.Example);
             responses.Add(r);
         }
         ep.Responses = responses;

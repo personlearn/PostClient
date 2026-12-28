@@ -130,7 +130,7 @@ dotnet ef database update --project ../PostClient.Data --startup-project . -- --
 - 接口包含：方法、路径（`{id}` 自动识别为 Path 参数）、分组、多个标签、状态、摘要、Markdown 描述、认证（none / bearer / basic）、请求头、Path/Query 参数、请求体（none / json / urlencoded / multipart / raw）、响应列表。
 - 分组用于组织接口，标签可跨分组用于筛选。每个接口最多 20 个标签，每个标签最多 50 个字符。
 - JSON 请求体/响应支持两种编辑方式：直接改字段表，或填写示例 JSON 后「从示例生成字段」自动推断类型与层级（重新生成时保留已有字段说明与必填标记）。
-- 每次保存生成一个版本快照，可查看与恢复历史版本；保存使用乐观锁，遇到他人修改返回 409 并提示加载最新版本。
+- 接口的请求/响应/说明正文或项目文档正文发生变化时生成版本快照，可查看与恢复历史版本；只修改接口名称、分组、标签、状态、排序，或只修改项目文档标题、类型、标签、置顶状态时保留当前版本号，不新增历史快照。保存使用乐观锁，遇到他人修改返回 409 并提示加载最新版本。
 
 ### 从 cURL 导入
 
@@ -212,9 +212,10 @@ MCP 使用 `group` 表示分组，旧 `tag` 仍可用。同一调用内两者都
 | MCP 工具 | 参数及返回 |
 | --- | --- |
 | `create_endpoint` | `projectKey`、`curl` 或 `endpoint`，可选 `name`、`group`、`tag`、`tags`、`changeNote`、`maskSecrets`。`endpoint` 内也可提供 `group`、`tag`、`tags` 和 `changeNote`。 |
-| `get_endpoint` | 通过 `id` 或 `projectKey` + `method` + `path` 取得完整定义。可选 `maskSecrets`。 |
-| `update_endpoint` | 提交完整 `endpoint`，包含 `id` 和当前 `version`。可选 `group`、`tag`、`tags`、`changeNote`、`maskSecrets`。冲突仍通过 `error` 和 `current` 返回。 |
+| `get_endpoint` | 通过 `id` 或 `projectKey` + `method` + `path` 取得完整定义。响应中的 Schema 和 JSON 示例返回结构化对象；历史字符串格式会自动兼容。可选 `maskSecrets`。 |
+| `update_endpoint` | 提交完整 `endpoint`，包含 `id` 和当前 `version`；也可传 `endpoint.patch` 只修改指定字段，未出现的字段保留，`responses` 按 `status` 合并。可选 `group`、`tag`、`tags`、`changeNote`、`maskSecrets`。冲突返回 `code`、`currentVersion`、`submittedVersion`、`currentEndpoint` 和 `changedFields`，并保留旧的 `current` 字段。 |
 | `list_endpoints`、`search_endpoints`、`get_project_doc` | 可传 `group`（`tag` 为旧别名）和 `tags` 筛选。`search_endpoints` 可以只传分组或标签。 |
+| `get_project_document` | 默认读取全文；可选 `section` 读取 Markdown 标题章节、`keyword` 读取命中段落、`maxChars` 限制正文长度、`includeMetadata` 返回局部读取元数据。原有只传 `id` 的调用保持不变。 |
 | `sync_endpoints` | 按 `projectKey` 同步 1–100 条 `items`，默认 `mode: "preview"`，用 `mode: "commit"` 提交。可提供公共 `changeNote`。 |
 | `list_endpoint_revisions` | 传接口 `id`，返回 `endpointId` 和 `revisions`。每条记录含 `version`、`createdAt`、`changedBy`（保存时的用户名）和 `changeNote`（有备注时返回）。历史数据可能缺少操作人和备注。 |
 
@@ -246,6 +247,28 @@ MCP 使用 `group` 表示分组，旧 `tag` 仍可用。同一调用内两者都
 ```
 
 需要展示或分享返回值时，可传 `maskSecrets: true`，对结构化认证令牌、密码以及 Authorization、Cookie、API Key 等敏感头示例脱敏。单条更新的 `current` 冲突结果也受此选项控制，默认返回原定义以兼容已有调用。脱敏结果用于阅读，提交修改时应使用可写的完整定义。批量结果只返回状态、版本和变化的字段名，适合直接展示。`get_project_doc` 仍支持 `maskSecrets: true`。备注写一两句话，说明改动、默认行为以及调用方是否需要调整。备注最长 1000 字符。
+
+请求体和响应定义中的 `schema` 推荐直接传 JSON 对象；历史数据中的 JSON 字符串仍可读取和导出，保存时会校验并规范化。响应 Schema 会递归生成字段表，支持嵌套对象、数组对象、必填字段、枚举、格式和描述；`example` 传对象或数组时会按 JSON 代码块展示，避免双重序列化。
+
+### 单接口局部更新示例
+
+只修改响应说明时，可以保留当前版本并在 `endpoint.patch` 中提交需要变更的字段：
+
+```json
+{
+  "endpoint": {
+    "id": "01M9Z16P1FJQNVB85Q3A302X3F",
+    "version": 7,
+    "patch": {
+      "responses": [
+        { "status": 200, "description": "新的响应说明" }
+      ]
+    }
+  }
+}
+```
+
+`patch` 未出现的字段保持原值；`tags: []` 会清空标签；`responses` 按状态码合并，传空数组会清空响应定义。版本过期时请读取 `currentEndpoint`，合并后使用新的 `version` 重试。
 
 ### 批量同步示例
 

@@ -76,11 +76,14 @@ public sealed class ProjectDocumentRepository(IDbContextFactory<PostClientDbCont
         var current = db.ProjectDocuments.SingleOrDefault(d => d.Id == id);
         if (current is null) return new(DocumentUpdateStatus.NotFound, null, null);
         if (input.Version != current.Version) return new(DocumentUpdateStatus.Conflict, null, current);
-        var updated = BuildForWrite(id, current.ProjectId, input, current.Version + 1, current.CreatedAt, Clock.NowIso(), current.CreatedBy, changedBy);
+        var now = Clock.NowIso();
+        var updated = BuildForWrite(id, current.ProjectId, input, current.Version + 1, current.CreatedAt, now, current.CreatedBy, changedBy);
         updated.Tags = input.Tags ?? current.Tags;
+        var contentChanged = !string.Equals(current.Content, updated.Content, StringComparison.Ordinal);
+        if (!contentChanged) updated.Version = current.Version;
         db.Entry(current).CurrentValues.SetValues(updated);
         current.Tags = updated.Tags;
-        AddRevision(db, updated, input.ChangeNote, changedBy);
+        if (contentChanged) AddRevision(db, updated, input.ChangeNote, changedBy);
         try { db.SaveChanges(); }
         catch (DbUpdateConcurrencyException) { return new(DocumentUpdateStatus.Conflict, null, Get(id)); }
         transaction.Commit();

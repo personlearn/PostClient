@@ -299,6 +299,8 @@ public static class MarkdownExporter
 
     private static void AppendJsonPart(StringBuilder sb, JsonNode? schema, JsonNode? example, string? rawText)
     {
+        schema = SchemaJson.NormalizeForRead(schema);
+        example = SchemaJson.NormalizeExample(example);
         var fields = SchemaFlattener.Flatten(schema);
         if (fields.Count > 0)
         {
