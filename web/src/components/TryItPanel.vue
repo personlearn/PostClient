@@ -5,9 +5,12 @@ import { Delete, Plus, Promotion, RefreshLeft, CopyDocument } from '@element-plu
 import { errMsg, resolveProjectVariables, sendHttpRequest } from '../api'
 import { isBrowserAutoRemovedHeader, sendBrowserHttpRequest } from '../browserHttp'
 import { copyText, formatBytes } from '../markdown'
-import { prepareScriptedRequest } from '../preRequest'
+import { emptyPreRequest, prepareScriptedRequest } from '../preRequest'
 import type { AuthDef, EndpointDetail, HttpSendResult } from '../types'
-import { collectVariables, interpolateJson, replaceVariables, useVariableNames, type Interpolate } from '../projectVariables'
+import { replaceVariables, useVariableNames, type Interpolate } from '../projectVariables'
+import { buildDebugRequest, requestVariables, type DebugDraft } from '../debugRequest'
+import { addHistory, historyKey, newHistoryId } from '../debugHistory'
+import { currentUser } from '../session'
 import VariableInput from './VariableInput.vue'
 
 interface KVRow {
@@ -59,8 +62,8 @@ function init() {
   resultTab.value = 'body'
 }
 
-watch(() => [props.endpoint.id, props.endpoint.version], init, { immediate: true })
-watch(() => [props.defaultBaseUrl, props.environment], () => { baseUrl.value = props.defaultBaseUrl })
+watch([() => props.endpoint.id, () => props.endpoint.version], init, { immediate: true })
+watch([() => props.defaultBaseUrl, () => props.environment], () => { baseUrl.value = props.defaultBaseUrl })
 
 const autoDisabledBrowserHeaders = new WeakSet<object>()
 
@@ -107,29 +110,6 @@ function encodeRows(rows: KVRow[], interpolate: Interpolate) {
     .join('&')
 }
 
-function toBase64(str: string): string {
-  const bytes = new TextEncoder().encode(str)
-  let bin = ''
-  bytes.forEach((b) => (bin += String.fromCharCode(b)))
-  return btoa(bin)
-}
-
-function buildHeaders(rows: KVRow[], credentials: AuthDef, contentType: string | undefined, interpolate: Interpolate, outputHeaders: Set<string>) {
-  const list = rows.filter(h => h.enabled && h.name.trim() && !outputHeaders.has(h.name.trim().toLowerCase()))
-    .map(h => ({ name: h.name.trim(), value: interpolate(h.value ?? '') }))
-  const has = (name: string) => outputHeaders.has(name.toLowerCase()) || list.some(h => h.name.toLowerCase() === name.toLowerCase())
-  if (contentType && !has('Content-Type')) list.push({ name: 'Content-Type', value: contentType })
-  if (credentials.type === 'bearer' && !has('Authorization')) {
-    list.push({ name: 'Authorization', value: 'Bearer ' + interpolate(credentials.token ?? '') })
-  }
-  if (credentials.type === 'basic' && !has('Authorization')) {
-    const user = interpolate(credentials.username ?? '')
-    const password = interpolate(credentials.password ?? '')
-    list.push({ name: 'Authorization', value: 'Basic ' + toBase64(`${user}:${password}`) })
-  }
-  return list
-}
-
 function addRow(list: KVRow[]) {
   list.push({ enabled: true, name: '', value: '' })
 }
@@ -170,19 +150,23 @@ async function send() {
   const config = scriptConfig.value
   const script = config?.enabled ? { ...config, variables: [...config.variables], outputHeaders: [...(config.outputHeaders ?? [])] } : undefined
   const scriptOutputs = new Set(script?.outputHeaders.map(name => name.toLowerCase()))
-  function buildRequest(interpolate: Interpolate) {
-    let body: string | null = null
-    if (requestBodyType === 'json') body = interpolateJson(text, interpolate)
-    if (requestBodyType === 'raw') body = interpolate(text)
-    if (requestBodyType === 'urlencoded') body = encodeRows(form, interpolate)
-    return {
-      method: requestMethod,
-      url: buildUrl(base, path, params, query, interpolate),
-      headers: buildHeaders(headers, credentials, contentType, interpolate, scriptOutputs),
-      body,
-      timeoutMs: 30000,
-    }
+  const sentHeaders = headers.filter(h => !scriptOutputs.has(h.name.trim().toLowerCase()))
+  const hasHeader = (name: string) => scriptOutputs.has(name.toLowerCase()) || sentHeaders.some(h => h.enabled && h.name.trim().toLowerCase() === name.toLowerCase())
+  if (contentType && !hasHeader('Content-Type')) sentHeaders.push({ enabled: true, name: 'Content-Type', value: contentType })
+  const useAuth = !hasHeader('Authorization')
+  if (useAuth && credentials.type === 'bearer') sentHeaders.push({ enabled: true, name: 'Authorization', value: `Bearer ${credentials.token ?? ''}` })
+  const snapshot: DebugDraft = {
+    method: requestMethod, url: buildUrl(base, path, params, [], unchanged), query, headers: sentHeaders,
+    bodyMode: requestBodyType, body: requestBodyType === 'urlencoded' ? encodeRows(form, unchanged) : text,
+    sendMode: mode, includeCookies: cookies, projectId, environment, preRequest: script ?? emptyPreRequest(),
+    basicAuth: useAuth && credentials.type === 'basic' ? { username: credentials.username ?? '', password: credentials.password ?? '' } : undefined,
+    encodeComponents: true,
   }
+  const accountId = currentUser.value?.id
+  const source = { name: props.endpoint.name || `${requestMethod} ${path}` }
+  const started = Date.now()
+  let generatedHeaders: string[] | undefined
+  let sent = false
 
   sending.value = true
   result.value = null
@@ -190,16 +174,17 @@ async function send() {
   scriptLogs.value = []
   scriptError.value = ''
   try {
-    const references = new Set(script?.variables)
-    let payload = buildRequest(collectVariables(references))
-    const values = references.size ? await resolveProjectVariables(projectId, environment, [...references]) : undefined
-    if (values) payload = buildRequest(replaceVariables(values))
+    const references = [...new Set([...requestVariables(snapshot), ...(script?.variables ?? [])])]
+    const values = references.length ? await resolveProjectVariables(projectId, environment, references) : undefined
+    const payload = buildDebugRequest(snapshot, values ? replaceVariables(values) : undefined)
     if (script) {
       const prepared = await prepareScriptedRequest(script, payload, values)
       scriptLogs.value = prepared.logs
       if (!prepared.ok) throw new Error(prepared.error)
       payload.headers = prepared.headers
+      generatedHeaders = prepared.generatedHeaders
     }
+    sent = true
     result.value = mode === 'browser'
       ? await sendBrowserHttpRequest(payload, cookies)
       : await sendHttpRequest(payload)
@@ -209,6 +194,13 @@ async function send() {
     else ElMessage.error(errMsg(e))
   } finally {
     sending.value = false
+    if (sent && accountId && accountId === currentUser.value?.id) {
+      try {
+        addHistory(historyKey(accountId), { id: newHistoryId(started), createdAt: started, draft: snapshot,
+          status: result.value?.status || undefined, durationMs: result.value?.durationMs ?? Date.now() - started,
+          generatedHeaders, source })
+      } catch (e) { ElMessage.warning(`调试历史未保存：${errMsg(e)}`) }
+    }
   }
 }
 

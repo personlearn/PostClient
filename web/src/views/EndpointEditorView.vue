@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { createEndpointWithConfirmation } from '../createEndpointWithConfirmation'
@@ -20,6 +20,7 @@ import TryItPanel from '../components/TryItPanel.vue'
 import ProjectEnvironmentSelect from '../components/ProjectEnvironmentSelect.vue'
 import { useProjectEnvironment } from '../projectEnvironment'
 import { useVariableNames } from '../projectVariables'
+import { useWorkspacePage } from '../workspace'
 
 const route = useRoute()
 const router = useRouter()
@@ -34,6 +35,12 @@ const groupSuggestions = ref<string[]>([])
 const tagSuggestions = ref<string[]>([])
 const activeTab = ref('edit')
 const editable = computed(() => !!project.value && canEditEndpoints(project.value.id))
+const original = ref('')
+const { isActive, closeTo, invalidate } = useWorkspacePage({
+  label: () => endpoint.value?.id ? `编辑 · ${endpoint.value.name}` : undefined,
+  dirty: () => !!endpoint.value && !!original.value && JSON.stringify(endpoint.value) !== original.value,
+  busy: () => saving.value,
+})
 
 function blank(projectId: string): EndpointDetail {
   return {
@@ -56,7 +63,7 @@ function blank(projectId: string): EndpointDetail {
   }
 }
 
-watch(() => [route.name, route.params.id, route.params.projectId], async (_, __, onCleanup) => {
+watch([() => route.name, () => route.params.id, () => route.params.projectId], async (_, __, onCleanup) => {
   if (route.name !== 'endpoint-edit' && route.name !== 'endpoint-new') return
   const id = route.params.id
   let current = true
@@ -71,9 +78,9 @@ watch(() => [route.name, route.params.id, route.params.projectId], async (_, __,
     if (!current) return
     if (!canEditEndpoints(parent.id)) {
       ElMessage.warning('没有此项目的接口编辑权限')
-      await router.replace(item.id
+      await closeTo(item.id
         ? { name: 'endpoint-detail', params: { id: item.id } }
-        : { name: 'project', params: { id: parent.id } })
+        : { name: 'project', params: { id: parent.id } }, true)
       return
     }
     const { items } = await listEndpoints(parent.id)
@@ -82,28 +89,33 @@ watch(() => [route.name, route.params.id, route.params.projectId], async (_, __,
     endpoint.value = item
     groupSuggestions.value = Array.from(new Set(items.map(e => e.tag || '').filter(Boolean)))
     tagSuggestions.value = Array.from(new Set(items.flatMap(e => e.tags ?? []))).sort()
+    original.value = JSON.stringify(item)
   } catch (error) {
     if (!current) return
     ElMessage.error(errMsg(error))
-    void router.replace({ name: 'projects' })
+    void closeTo({ name: 'projects' }, true)
   } finally {
-    if (current) loading.value = false
+    if (current) {
+      loading.value = false
+      await nextTick()
+      if (current && endpoint.value) original.value = JSON.stringify(endpoint.value)
+    }
   }
 }, { immediate: true })
 
-onMounted(() => window.addEventListener('keydown', onKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+onActivated(() => window.addEventListener('keydown', onKeydown))
+onDeactivated(() => window.removeEventListener('keydown', onKeydown))
 
 function cancelEdit() {
   const item = endpoint.value
   if (!item) return
-  void router.push(item.id
+  void closeTo(item.id
     ? { name: 'endpoint-detail', params: { id: item.id } }
     : { name: 'project', params: { id: item.projectId } })
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+  if (isActive.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     save()
   }
@@ -136,7 +148,9 @@ async function save() {
       : await createEndpointWithConfirmation(payload.projectId, payload)
     if (!saved) return
     ElMessage.success(payload.id ? `已保存（v${saved.version}）` : '接口已创建')
-    await router.replace({ name: 'endpoint-detail', params: { id: saved.id } })
+    const destination = { name: 'endpoint-detail', params: { id: saved.id } }
+    invalidate(destination)
+    await closeTo(destination, true)
   } catch (e) {
     if (axios.isAxiosError(e) && e.response?.status === 409 && (e.response.data as any)?.current) {
       const data: any = e.response.data
@@ -148,6 +162,8 @@ async function save() {
         })
         endpoint.value = data.current
         activeTab.value = 'edit'
+        await nextTick()
+        original.value = JSON.stringify(endpoint.value)
       } catch {
         /* 保留本地编辑 */
       }
@@ -174,7 +190,7 @@ async function removeEndpoint() {
   try {
     await deleteEndpoint(ep.id)
     ElMessage.success('接口已删除')
-    router.replace(`/projects/${ep.projectId}`)
+    void closeTo({ name: 'project', params: { id: ep.projectId } }, true)
   } catch (e) {
     ElMessage.error(errMsg(e))
   }

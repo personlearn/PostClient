@@ -4,18 +4,21 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Delete, Promotion, Upload } from '@element-plus/icons-vue'
 import { errMsg, listProjects, parseCurl, resolveProjectVariables, sendHttpRequest } from '../api'
 import { isBrowserAutoRemovedHeader, sendBrowserHttpRequest } from '../browserHttp'
-import { addHistory, historyKey, loadHistory, writeHistory, type DebugHistoryEntry } from '../debugHistory'
-import { buildDebugRequest, emptyDraft, fromCurl, hasRedactedValues, methods, requestPayloadToCurl, requestVariables, type DebugDraft, type SendMode } from '../debugRequest'
+import { addHistory, historyChangedEvent, historyKey, loadHistory, newHistoryId, writeHistory, type DebugHistoryEntry } from '../debugHistory'
+import { buildDebugRequest, debugRequestUrl, emptyDraft, fromCurl, hasRedactedValues, methods, requestPayloadToCurl, requestVariables, type DebugDraft, type SendMode } from '../debugRequest'
 import { copyText, formatBytes } from '../markdown'
 import { emptyPreRequest, prepareScriptedRequest, scriptLimit } from '../preRequest'
 import { replaceVariables, useVariableNames } from '../projectVariables'
 import { currentUser } from '../session'
 import type { HttpSendResult, Project } from '../types'
+import VariableInput from '../components/VariableInput.vue'
 import DebugRequestRows from '../components/DebugRequestRows.vue'
 import ProjectEnvironmentSelect from '../components/ProjectEnvironmentSelect.vue'
 import PreRequestEditor from '../components/PreRequestEditor.vue'
 import SaveDebugRequestDialog from '../components/SaveDebugRequestDialog.vue'
+import { useWorkspaceActivity } from '../workspace'
 
+const isActive = useWorkspaceActivity()
 const key = computed(() => currentUser.value ? historyKey(currentUser.value.id) : '')
 const history = ref<DebugHistoryEntry[]>([])
 const selectedId = ref('')
@@ -79,14 +82,22 @@ watch(() => draft.value.sendMode, disableBrowserOnlyHeaders, { immediate: true }
 function syncHistory(event: StorageEvent) {
   if (event.storageArea === localStorage && (event.key === key.value || event.key === null)) refreshHistory()
 }
+function syncLocalHistory(event: Event) {
+  if ((event as CustomEvent<string>).detail === key.value) refreshHistory()
+}
+function historyUrl(entry: DebugHistoryEntry) {
+  try { return debugRequestUrl(entry.draft) } catch { return entry.draft.url }
+}
 let expirationTimer: ReturnType<typeof setInterval>
 onMounted(() => {
   window.addEventListener('storage', syncHistory)
+  window.addEventListener(historyChangedEvent, syncLocalHistory)
   expirationTimer = window.setInterval(refreshHistory, 60_000)
   void listProjects().then(value => { projects.value = value }).catch(() => {})
 })
 onUnmounted(() => {
   window.removeEventListener('storage', syncHistory)
+  window.removeEventListener(historyChangedEvent, syncLocalHistory)
   window.clearInterval(expirationTimer)
 })
 
@@ -104,6 +115,7 @@ function restore(entry: DebugHistoryEntry) {
   selectedId.value = entry.id
   const preRequest = entry.draft.preRequest ?? emptyPreRequest()
   draft.value = { ...entry.draft, query: entry.draft.query.map(q => ({ ...q })), headers: entry.draft.headers.map(h => ({ ...h })),
+    basicAuth: entry.draft.basicAuth ? { ...entry.draft.basicAuth } : undefined,
     preRequest: { ...preRequest, variables: [...preRequest.variables] } }
   result.value = undefined
   curlWarnings.value = []
@@ -182,6 +194,7 @@ async function send() {
   if (sending.value) return
   const config = draft.value.preRequest
   const snapshot = { ...draft.value, query: draft.value.query.map(q => ({ ...q })), headers: draft.value.headers.map(h => ({ ...h })),
+    basicAuth: draft.value.basicAuth ? { ...draft.value.basicAuth } : undefined,
     preRequest: { ...config, variables: [...config.variables] } }
   const accountKey = key.value
   const script = snapshot.preRequest.enabled ? snapshot.preRequest : undefined
@@ -223,9 +236,9 @@ async function send() {
 
   if (!accountKey || accountKey !== key.value) return
   try {
-    const id = `${started}-${crypto.getRandomValues(new Uint32Array(1))[0]}`
+    const id = newHistoryId(started)
     history.value = addHistory(accountKey, { id, createdAt: started, draft: historyDraft,
-      status: result.value.ok ? result.value.status : undefined, durationMs: result.value.durationMs, generatedHeaders })
+      status: result.value.status || undefined, durationMs: result.value.durationMs, generatedHeaders })
     selectedId.value = id
   } catch (e) { historyError.value = errMsg(e) }
 }
@@ -265,10 +278,11 @@ async function copyResponse() {
         <div class="field-hint">此浏览器 · 保留 7 天</div>
         <p v-if="!history.length" class="history-empty">暂无请求记录</p>
         <ul v-else class="history-list">
-          <li v-for="entry in history" :key="entry.id" :class="{ selected: entry.id === selectedId }">
+          <li v-for="entry in history" :key="entry.id" :class="{ selected: entry.id === selectedId }" :title="historyUrl(entry)">
             <button type="button" class="history-item" :disabled="sending" :aria-pressed="entry.id === selectedId" @click="restore(entry)">
               <span><strong>{{ entry.draft.method }}</strong> <span class="muted">{{ entry.status ?? '失败' }}</span></span>
-              <code :title="entry.draft.url">{{ entry.draft.url }}</code>
+              <code>{{ historyUrl(entry) }}</code>
+              <code v-if="entry.source" class="history-source">接口 · {{ entry.source.name }}</code>
               <small class="muted">{{ new Date(entry.createdAt).toLocaleString() }} · {{ entry.durationMs }} ms</small>
             </button>
             <el-button text size="small" :aria-label="`删除历史记录 ${entry.draft.method} ${entry.draft.url}`" :disabled="sending" @click="removeHistory(entry.id)">
@@ -312,6 +326,11 @@ async function copyResponse() {
               <DebugRequestRows v-model="draft.query" label="参数" :names="variableNames" />
             </el-tab-pane>
             <el-tab-pane label="请求头" name="headers">
+              <div v-if="draft.basicAuth" class="inline-fields">
+                <div class="inline-field"><label>Basic 用户名</label><VariableInput v-model="draft.basicAuth.username" :names="variableNames" /></div>
+                <div class="inline-field"><label>Basic 密码</label><VariableInput v-model="draft.basicAuth.password" :names="variableNames" password /></div>
+                <el-button text @click="draft.basicAuth = undefined">移除 Basic 认证</el-button>
+              </div>
               <DebugRequestRows v-model="draft.headers" label="请求头" :names="variableNames" />
             </el-tab-pane>
             <el-tab-pane label="请求体" name="body">
@@ -365,14 +384,14 @@ async function copyResponse() {
       </div>
     </div>
 
-    <el-dialog v-model="curlExportOpen" title="当前请求的 cURL" width="min(820px, 94vw)">
+    <el-dialog v-if="isActive" v-model="curlExportOpen" title="当前请求的 cURL" width="min(820px, 94vw)">
       <el-input v-model="curlExportText" type="textarea" :rows="7" class="mono" readonly spellcheck="false" aria-label="生成的 cURL" />
       <template #footer>
         <el-button @click="curlExportOpen = false">关闭</el-button>
         <el-button type="primary" @click="copyCurl"><el-icon><CopyDocument /></el-icon>复制 cURL</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="curlOpen" title="导入 cURL" width="min(680px, 94vw)" :close-on-press-escape="!parsing" :close-on-click-modal="false" :show-close="!parsing">
+    <el-dialog v-if="isActive" v-model="curlOpen" title="导入 cURL" width="min(680px, 94vw)" :close-on-press-escape="!parsing" :close-on-click-modal="false" :show-close="!parsing">
       <el-input v-model="curlText" aria-label="cURL 命令" type="textarea" :rows="8" class="mono" spellcheck="false" placeholder="粘贴 cURL 命令" />
       <el-alert v-if="curlError" :title="curlError" type="error" :closable="false" show-icon />
       <template #footer>
@@ -380,7 +399,7 @@ async function copyResponse() {
         <el-button type="primary" :loading="parsing" :disabled="!curlText.trim()" @click="importCurl">导入请求</el-button>
       </template>
     </el-dialog>
-    <SaveDebugRequestDialog v-if="saveOpen && toSave" v-model="saveOpen" :draft="toSave.draft" :generated-headers="toSave.generatedHeaders" />
+    <SaveDebugRequestDialog v-if="isActive && saveOpen && toSave" v-model="saveOpen" :draft="toSave.draft" :generated-headers="toSave.generatedHeaders" />
   </div>
 </template>
 

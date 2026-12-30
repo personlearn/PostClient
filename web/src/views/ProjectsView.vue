@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useWorkspaceActivity } from '../workspace'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Edit, Delete, ArrowRight, FolderOpened } from '@element-plus/icons-vue'
@@ -12,6 +13,7 @@ import { isAdmin } from '../session'
 
 const router = useRouter()
 const store = useProjectStore()
+const isActive = useWorkspaceActivity()
 const dialogVisible = ref(false)
 const editing = ref<Project | null>(null)
 
@@ -95,6 +97,6 @@ async function remove(p: Project) {
       </div>
     </div>
 
-    <ProjectFormDialog v-if="isAdmin" v-model="dialogVisible" :project="editing" @saved="onSaved" />
+    <ProjectFormDialog v-if="isActive && isAdmin" v-model="dialogVisible" :project="editing" @saved="onSaved" />
   </div>
 </template>

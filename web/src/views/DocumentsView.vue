@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onActivated, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Plus, Refresh, Search, Star } from '@element-plus/icons-vue'
@@ -8,11 +8,13 @@ import type { Project, ProjectDocumentSummary } from '../types'
 import { canEditDocuments } from '../session'
 import { formatTime } from '../markdown'
 import LocalFilesPanel from '../components/LocalFilesPanel.vue'
+import { useWorkspacePage } from '../workspace'
 
 const route = useRoute()
 const router = useRouter()
 const projectId = computed(() => String(route.params.projectId))
 const project = ref<Project | null>(null)
+useWorkspacePage({ label: () => project.value && `文档管理 · ${project.value.name}` || undefined })
 const documents = ref<ProjectDocumentSummary[]>([])
 const tags = ref<string[]>([])
 const keyword = ref('')
@@ -46,7 +48,7 @@ function openDocument(document: ProjectDocumentSummary) { router.push({ name: 'd
 function create() { router.push({ name: 'document-new', params: { projectId: projectId.value } }) }
 function goProject() { router.push({ name: 'project', params: { id: projectId.value } }) }
 function onSearch() { void load() }
-onMounted(load)
+onActivated(load)
 </script>
 
 <template>

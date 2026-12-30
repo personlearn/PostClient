@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
+import { useWorkspacePage } from '../workspace'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, View } from '@element-plus/icons-vue'
 import { createProjectDocument, errMsg, getProjectDocument, getProject, listProjectTags, updateProjectDocument } from '../api'
@@ -8,22 +9,33 @@ import type { Project, ProjectDocument } from '../types'
 import MarkdownView from '../components/MarkdownView.vue'
 import { canEditDocuments } from '../session'
 
-const route = useRoute(); const router = useRouter()
+const route = useRoute()
 const projectId = computed(() => String(route.params.projectId || document.value?.projectId || ''))
 const documentId = computed(() => String(route.params.id || ''))
 const existing = computed(() => !!documentId.value)
 const project = ref<Project | null>(null); const tags = ref<string[]>([]); const saving = ref(false); const loading = ref(false)
 const document = ref<ProjectDocument | null>(null)
 const form = reactive({ title: '', documentType: 'requirement', content: '', tags: [] as string[], isPinned: false, changeNote: '' })
+const original = ref(JSON.stringify(form))
+const { closeTo, invalidate } = useWorkspacePage({
+  label: () => document.value ? `编辑 · ${document.value.title}` : undefined,
+  dirty: () => JSON.stringify(form) !== original.value,
+  busy: () => saving.value,
+})
 const types = [{ value: 'requirement', label: '需求设计文档' }, { value: 'operations', label: '运维文档' }, { value: 'reference', label: '资料文档' }, { value: 'other', label: '其他文档' }]
 async function load() {
   loading.value = true
   try {
-    if (existing.value) { document.value = await getProjectDocument(documentId.value); Object.assign(form, { title: document.value.title, documentType: document.value.documentType, content: document.value.content, tags: [...document.value.tags], isPinned: document.value.isPinned, changeNote: '' }); project.value = await getProject(document.value.projectId) }
-    else { project.value = await getProject(projectId.value) }
+    if (existing.value) {
+      const item = await getProjectDocument(documentId.value)
+      document.value = item
+      Object.assign(form, { title: item.title, documentType: item.documentType, content: item.content, tags: [...item.tags], isPinned: item.isPinned, changeNote: '' })
+      original.value = JSON.stringify(form)
+    }
+    project.value = await getProject(projectId.value)
     if (project.value) tags.value = await listProjectTags(project.value.id)
-    if (!canEditDocuments(project.value?.id || projectId.value)) { ElMessage.error('没有此项目的文档编辑权限'); router.back() }
-  } catch (error) { ElMessage.error(errMsg(error)); router.back() }
+    if (!canEditDocuments(project.value?.id || projectId.value)) { ElMessage.error('没有此项目的文档编辑权限'); void closeTo({ name: 'projects' }, true) }
+  } catch (error) { ElMessage.error(errMsg(error)); void closeTo({ name: 'projects' }, true) }
   finally { loading.value = false }
 }
 async function save() {
@@ -33,11 +45,16 @@ async function save() {
     const payload = { title: form.title.trim(), documentType: form.documentType, content: form.content, tags: form.tags, isPinned: form.isPinned, changeNote: form.changeNote || undefined, ...(document.value ? { version: document.value.version } : {}) }
     const saved = document.value ? await updateProjectDocument(document.value.id, payload) : await createProjectDocument(projectId.value, payload)
     ElMessage.success(document.value ? '文档已保存' : '文档已创建')
-    router.replace({ name: 'document-detail', params: { id: saved.id } })
+    const destination = { name: 'document-detail', params: { id: saved.id } }
+    invalidate(destination)
+    await closeTo(destination, true)
   } catch (error) { ElMessage.error(errMsg(error)) }
   finally { saving.value = false }
 }
-function back() { router.back() }
+function back() {
+  void closeTo(document.value ? { name: 'document-detail', params: { id: document.value.id } }
+    : { name: 'documents', params: { projectId: projectId.value } })
+}
 onMounted(load)
 </script>
 

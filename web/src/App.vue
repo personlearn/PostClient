@@ -7,6 +7,7 @@ import { errMsg } from './api'
 import { clearSession, currentUser, getToken, isAdmin } from './session'
 import { useProjectStore } from './stores/project'
 import { copyText } from './markdown'
+import WorkspaceView from './components/WorkspaceView.vue'
 
 const router = useRouter()
 const projects = useProjectStore()
@@ -73,7 +74,8 @@ async function copyMcpToken() {
       </div>
     </header>
     <main class="page">
-      <router-view :key="currentUser?.id || 'anonymous'" />
+      <WorkspaceView v-if="currentUser && $route.name !== 'login'" :key="currentUser.id" />
+      <router-view v-else />
     </main>
     <el-dialog v-model="passwordDialog" title="修改密码" width="420px" destroy-on-close @closed="clearPasswords">
       <el-form label-position="top" @submit.prevent="updatePassword">

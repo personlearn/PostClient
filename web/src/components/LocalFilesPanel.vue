@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useWorkspaceActivity } from '../workspace'
 import { Delete, Edit, FolderOpened, Link, Plus, Refresh, Star, View } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DOMPurify from 'dompurify'
@@ -24,6 +25,7 @@ const files = ref<ProjectLocalFile[]>([])
 const localDirectories = ref<Record<string, string>>({})
 const loading = ref(false)
 const editing = ref<ProjectLocalFile | null>(null)
+const isActive = useWorkspaceActivity()
 const editOpen = ref(false)
 const saving = ref(false)
 const previewOpen = ref(false)
@@ -267,7 +269,7 @@ onBeforeUnmount(resetPreview)
       <el-button v-if="editable" text type="danger" @click.stop="remove(file)"><el-icon><Delete /></el-icon></el-button>
     </div>
 
-    <el-dialog v-model="editOpen" :title="editing?.id ? '编辑本地文件' : '添加本地文件'" width="min(620px, 94vw)" :close-on-click-modal="false" destroy-on-close>
+    <el-dialog v-if="isActive" v-model="editOpen" :title="editing?.id ? '编辑本地文件' : '添加本地文件'" width="min(620px, 94vw)" :close-on-click-modal="false" destroy-on-close>
       <el-form v-if="editing" label-position="top">
         <el-form-item label="显示名称"><el-input v-model="form.name" maxlength="200" /></el-form-item>
         <el-form-item label="当前文件"><div class="selected-file"><span class="mono">{{ editing.fileName }}</span><el-button text type="primary" @click="chooseReplacement"><el-icon><Link /></el-icon>重新选择文件</el-button></div></el-form-item>
@@ -282,7 +284,7 @@ onBeforeUnmount(resetPreview)
       <template #footer><el-button :disabled="saving" @click="editOpen = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="previewOpen" :fullscreen="previewFullscreen" :title="previewFile?.name || '本地文件预览'" width="min(980px, 94vw)" destroy-on-close @closed="resetPreview">
+    <el-dialog v-if="isActive" v-model="previewOpen" :fullscreen="previewFullscreen" :title="previewFile?.name || '本地文件预览'" width="min(980px, 94vw)" destroy-on-close @closed="resetPreview">
       <div v-loading="previewLoading" class="local-preview" :class="{ 'is-preview-fullscreen': previewFullscreen }">
         <template v-if="previewKind === 'image' && previewUrl"><img class="local-preview-image" :src="previewUrl" :alt="previewFile?.name" /></template>
         <template v-else-if="previewKind === 'pdf' && previewUrl"><iframe class="local-preview-frame" :src="previewUrl" title="PDF 预览"></iframe></template>

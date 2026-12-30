@@ -8,7 +8,11 @@ export interface DebugHistoryEntry {
   status?: number
   durationMs: number
   generatedHeaders?: string[]
+  source?: { name: string }
 }
+
+export const historyChangedEvent = 'postclient:debug-history-changed'
+export const newHistoryId = (started: number) => `${started}-${crypto.getRandomValues(new Uint32Array(1))[0]}`
 
 const retentionMs = 7 * 24 * 60 * 60 * 1000
 // Bound space below typical localStorage quotas and leave room for other site data.
@@ -43,5 +47,7 @@ export function addHistory(key: string, entry: DebugHistoryEntry) {
     if (available < 0) break
     kept.push(previous)
   }
-  return writeHistory(key, kept)
+  const saved = writeHistory(key, kept)
+  window.dispatchEvent(new CustomEvent(historyChangedEvent, { detail: key }))
+  return saved
 }

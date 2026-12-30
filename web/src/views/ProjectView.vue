@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -35,6 +35,7 @@ import { canEditEndpoints, canViewDocuments, isAdmin } from '../session'
 
 import ProjectEnvironmentSelect from '../components/ProjectEnvironmentSelect.vue'
 import { useProjectEnvironment } from '../projectEnvironment'
+import { useWorkspacePage } from '../workspace'
 
 const route = useRoute()
 const router = useRouter()
@@ -47,7 +48,13 @@ const project = ref<Project | null>(null)
 const { environment } = useProjectEnvironment(project)
 const endpoints = ref<EndpointSummary[]>([])
 const loading = ref(false)
-const activeTab = ref('list')
+const projectDocPage = computed(() => route.query.tab === 'doc')
+const { isActive, invalidate } = useWorkspacePage({ label: () => project.value
+  ? `${projectDocPage.value ? '接口文档' : '接口列表'} · ${project.value.name}` : undefined })
+
+function projectPage(doc: boolean) {
+  return { name: 'project', params: { id: projectId.value }, query: doc ? { tab: 'doc' } : {} }
+}
 
 const keyword = ref('')
 const filterGroup = ref('')
@@ -106,7 +113,7 @@ async function loadProject() {
     project.value = await getProject(projectId.value)
   } catch (e) {
     ElMessage.error(errMsg(e))
-    router.replace('/')
+    if (isActive.value) router.replace('/')
   }
 }
 
@@ -121,36 +128,20 @@ async function loadEndpoints() {
   }
 }
 
-async function loadAll() {
-  keyword.value = ''
-  filterGroup.value = ''
-  filterTags.value = []
-  docTags.value = []
-  filterMethod.value = ''
-  projectDoc.value = ''
+onActivated(async () => {
   await loadProject()
+  if (!project.value || !isActive.value) return
   await loadEndpoints()
-  if (activeTab.value === 'doc') loadDoc()
-}
-
-onMounted(loadAll)
-watch(
-  () => route.params.id,
-  (id, old) => {
-    if (id && id !== old) {
-      activeTab.value = 'list'
-      loadAll()
-    }
-  },
-)
+  if (projectDocPage.value && isActive.value) void loadDoc(true)
+})
 
 let docRequest = 0
-async function loadDoc() {
+async function loadDoc(keepPreview = false) {
   if (!project.value) return
   const request = ++docRequest
   const id = projectId.value
   docLoading.value = true
-  projectDoc.value = ''
+  if (!keepPreview) projectDoc.value = ''
   try {
     const doc = await getProjectDoc(id, maskSecrets.value, docTags.value, environment.value || undefined)
     if (request === docRequest && id === projectId.value) projectDoc.value = doc
@@ -161,11 +152,8 @@ async function loadDoc() {
   }
 }
 
-watch(activeTab, (t) => {
-  if (t === 'doc' && !projectDoc.value) loadDoc()
-})
 watch([maskSecrets, docTags, environment], () => {
-  if (activeTab.value === 'doc') loadDoc()
+  if (projectDocPage.value && isActive.value) loadDoc()
 })
 
 async function copyDoc() {
@@ -203,6 +191,7 @@ async function removeEndpoint(e: EndpointSummary) {
     await deleteEndpoint(e.id)
     ElMessage.success('接口已删除')
     loadEndpoints()
+    invalidate(projectPage(true))
   } catch (err) {
     ElMessage.error(errMsg(err))
   }
@@ -221,7 +210,7 @@ function onCurlSaved() {
 }
 function onProjectSaved(p: Project) {
   project.value = p
-  if (activeTab.value === 'doc') void loadDoc()
+  if (projectDocPage.value && isActive.value) void loadDoc()
   else projectDoc.value = ''
   store.load(true)
 }
@@ -286,8 +275,12 @@ async function doImport() {
       </div>
     </div>
 
-    <el-tabs v-model="activeTab" class="project-tabs">
-      <el-tab-pane label="接口列表" name="list">
+    <div class="project-section-nav" aria-label="项目页面">
+      <router-link v-for="doc in [false, true]" :key="String(doc)" v-slot="{ href, navigate }" :to="projectPage(doc)" custom>
+        <a :href="href" :aria-current="doc === projectDocPage ? 'page' : undefined" @click="navigate">{{ doc ? '接口文档与导出' : '接口列表' }}</a>
+      </router-link>
+    </div>
+    <section v-if="!projectDocPage" aria-label="接口列表">
         <div class="toolbar">
           <el-input v-model="keyword" clearable placeholder="搜索接口名称、路径、摘要或标签" style="width: 280px">
             <template #prefix><el-icon><Document /></el-icon></template>
@@ -327,11 +320,11 @@ async function doImport() {
               <span class="group-dot"></span>{{ g.tag }}<span class="group-count">{{ g.items.length }}</span>
             </div>
             <div class="endpoint-list">
-              <div v-for="e in g.items" :key="e.id" class="endpoint-row" @click="openEndpoint(e)">
+              <div v-for="e in g.items" :key="e.id" class="endpoint-row">
                 <span :class="['method', 'method-' + e.method]">{{ e.method }}</span>
                 <div class="ep-main">
                   <div class="ep-name">
-                    {{ e.name }}
+                    <router-link class="ep-name-link" :to="{ name: 'endpoint-detail', params: { id: e.id } }">{{ e.name }}</router-link>
                     <el-tag v-if="e.status === 'deprecated'" size="small" type="info" effect="plain">已废弃</el-tag>
                     <el-tag v-else-if="e.status === 'draft'" size="small" type="warning" effect="plain">草稿</el-tag>
                   </div>
@@ -342,7 +335,7 @@ async function doImport() {
                 </div>
                 <div class="ep-summary">{{ e.summary || '' }}</div>
                 <div class="ep-updated">{{ formatTime(e.updatedAt) }}</div>
-                <div class="ep-actions" @click.stop>
+                <div class="ep-actions">
                   <el-button size="small" text @click="openEndpoint(e)"><el-icon><Document /></el-icon>查看</el-button>
                   <el-button size="small" text @click="openEndpoint(e, 'debug')"><el-icon><Monitor /></el-icon>调试</el-button>
                   <el-button v-if="editable" size="small" text @click="router.push({ name: 'endpoint-edit', params: { id: e.id } })"><el-icon><Edit /></el-icon>编辑</el-button>
@@ -352,9 +345,9 @@ async function doImport() {
             </div>
           </div>
         </div>
-      </el-tab-pane>
+    </section>
 
-      <el-tab-pane label="文档与导出" name="doc">
+    <section v-else aria-label="接口文档与导出">
         <div class="toolbar">
           <ProjectEnvironmentSelect v-model="environment" :project="project" />
           <el-select v-model="docTags" multiple filterable collapse-tags clearable aria-label="筛选文档标签"
@@ -363,7 +356,7 @@ async function doImport() {
           </el-select>
           <el-checkbox v-model="maskSecrets">脱敏敏感请求头（Authorization / Cookie 等）</el-checkbox>
           <span class="toolbar-spacer"></span>
-          <el-button size="small" :loading="docLoading" @click="loadDoc"><el-icon><Refresh /></el-icon>刷新预览</el-button>
+          <el-button size="small" :loading="docLoading" @click="loadDoc()"><el-icon><Refresh /></el-icon>刷新预览</el-button>
           <el-button size="small" type="primary" plain :disabled="!projectDoc" @click="copyDoc"><el-icon><CopyDocument /></el-icon>复制 Markdown</el-button>
           <el-button size="small" @click="download('md')"><el-icon><Download /></el-icon>下载 .md</el-button>
           <el-button size="small" @click="download('zip')"><el-icon><Download /></el-icon>下载 .zip 文档包</el-button>
@@ -374,18 +367,17 @@ async function doImport() {
           <MarkdownView v-if="projectDoc" :source="projectDoc" />
           <el-empty v-else-if="!docLoading" description="暂无文档内容" />
         </div>
-      </el-tab-pane>
-    </el-tabs>
+    </section>
 
     <!-- cURL 导入 -->
-    <CurlImportDialog v-if="editable" v-model="curlDialog" :project-id="project.id" :group-suggestions="groups" :tag-suggestions="tags" @saved="onCurlSaved" />
+    <CurlImportDialog v-if="isActive && editable" v-model="curlDialog" :project-id="project.id" :group-suggestions="groups" :tag-suggestions="tags" @saved="onCurlSaved" />
 
     <!-- 编辑项目 -->
-    <ProjectVariablesDialog v-if="isAdmin && variablesDialog" v-model="variablesDialog" :project="project" />
-    <ProjectFormDialog v-if="isAdmin" v-model="projectDialog" :project="project" @saved="onProjectSaved" />
+    <ProjectVariablesDialog v-if="isActive && isAdmin && variablesDialog" v-model="variablesDialog" :project="project" />
+    <ProjectFormDialog v-if="isActive && isAdmin" v-model="projectDialog" :project="project" @saved="onProjectSaved" />
 
     <!-- JSONL 导入 -->
-    <el-dialog v-if="editable" v-model="importDialog" title="导入 JSONL" width="720px" :close-on-click-modal="false">
+    <el-dialog v-if="isActive && editable" v-model="importDialog" title="导入 JSONL" width="720px" :close-on-click-modal="false">
       <div class="dialog-form">
         <div class="inline-fields">
           <div class="inline-field">
@@ -417,3 +409,9 @@ async function doImport() {
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+.project-section-nav { display: flex; align-items: center; gap: 18px; border-bottom: 1px solid var(--pc-border); margin-bottom: 16px; }
+.project-section-nav a { color: var(--pc-text-2); padding: 8px 0; text-decoration: none; border-bottom: 2px solid transparent; }
+.project-section-nav a[aria-current="page"] { color: var(--el-color-primary); border-bottom-color: currentColor; font-weight: 600; }
+</style>

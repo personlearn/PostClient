@@ -20,6 +20,8 @@ export interface DebugDraft {
   projectId: string
   environment: string
   preRequest: PreRequestConfig
+  basicAuth?: { username: string; password: string }
+  encodeComponents?: boolean
 }
 
 export const emptyDraft = (): DebugDraft => ({
@@ -69,26 +71,47 @@ function mapParams(params: URLSearchParams, map: (name: string, value: string) =
   return changed ? new URLSearchParams(entries) : undefined
 }
 
+const encodePairs = (pairs: Iterable<[string, string]>) =>
+  Array.from(pairs, ([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join('&')
+
 function mapBody(draft: DebugDraft, interpolate: Interpolate) {
   if (draft.bodyMode === 'json') return interpolateJson(draft.body, interpolate)
   if (draft.bodyMode === 'urlencoded') {
-    return mapParams(new URLSearchParams(draft.body), (_, value) => interpolate(value))?.toString() ?? draft.body
+    const params = new URLSearchParams(draft.body)
+    const replaced = mapParams(params, (_, value) => interpolate(value))
+    return replaced ? (draft.encodeComponents ? encodePairs(replaced) : replaced.toString()) : draft.body
   }
   return interpolate(draft.body)
 }
 
-export function buildDebugRequest(draft: DebugDraft, interpolate = unchanged): SendRequestPayload {
+export function debugRequestUrl(draft: DebugDraft, interpolate = unchanged) {
   const url = parseDebugUrl(draft.url)
+  if (draft.encodeComponents) {
+    url.pathname = url.pathname.replace(/%7B([a-z_][a-z0-9_.-]{0,63})%7D/gi,
+      (_, name: string) => encodeURIComponent(interpolate(`{${name}}`)))
+  }
   const replacedQuery = mapParams(url.searchParams, (_, value) => interpolate(value))
   if (replacedQuery) url.search = replacedQuery.toString()
-  const extraQuery = new URLSearchParams(activeRows(draft.query).map(r => [r.name.trim(), interpolate(r.value)])).toString()
+  const pairs = activeRows(draft.query).map((r): [string, string] => [r.name.trim(), interpolate(r.value)])
+  const extraQuery = draft.encodeComponents ? encodePairs(pairs) : new URLSearchParams(pairs).toString()
   if (extraQuery) url.search = url.search ? `${url.search}&${extraQuery}` : extraQuery
+  return url.href
+}
+
+export function buildDebugRequest(draft: DebugDraft, interpolate = unchanged): SendRequestPayload {
+  const url = debugRequestUrl(draft, interpolate)
   const headers = activeRows(draft.headers).map(r => ({ name: r.name.trim(), value: interpolate(r.value) }))
+  if (draft.basicAuth && !headers.some(h => h.name.toLowerCase() === 'authorization')) {
+    const { username, password } = draft.basicAuth
+    const bytes = new TextEncoder().encode(`${interpolate(username)}:${interpolate(password)}`)
+    headers.push({ name: 'Authorization', value: 'Basic ' + btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join('')) })
+  }
   const withBody = bodyAllowed(draft.method) && draft.bodyMode !== 'none'
   const body = withBody ? mapBody(draft, interpolate) : null
   const contentType = defaultContentType(draft.bodyMode)
-  if (withBody && contentType && !contentTypeOf(draft)) headers.push({ name: 'Content-Type', value: contentType })
-  return { method: draft.method, url: url.href, headers, body, timeoutMs: 30000 }
+  const scriptSetsContentType = draft.preRequest?.enabled && draft.preRequest.outputHeaders?.some(h => h.toLowerCase() === 'content-type')
+  if (withBody && contentType && !contentTypeOf(draft) && !scriptSetsContentType) headers.push({ name: 'Content-Type', value: contentType })
+  return { method: draft.method, url, headers, body, timeoutMs: 30000 }
 }
 
 export function requestVariables(draft: DebugDraft) {
@@ -154,7 +177,10 @@ export function endpointFromDraft(draft: DebugDraft, project: Project, generated
     [...configured.outputHeaders ?? [], ...generatedHeaders].map(name => [name.toLowerCase(), name]),
   ).values()] : []
   const generated = new Set(outputHeaders.map(name => name.toLowerCase()))
-  const headers = payload.headers.filter(h => !generated.has(h.name.toLowerCase())).map(h => parameter(h.name, h.value))
+  const basicAuth = draft.basicAuth && !draft.headers.some(h => h.enabled && h.name.trim().toLowerCase() === 'authorization')
+    ? draft.basicAuth : undefined
+  const headers = payload.headers.filter(h => !generated.has(h.name.toLowerCase()) && !(basicAuth && h.name.toLowerCase() === 'authorization'))
+    .map(h => parameter(h.name, h.value))
   for (const name of outputHeaders) {
     const key = name.toLowerCase()
     let variable = 'headerValue'
@@ -179,7 +205,7 @@ export function endpointFromDraft(draft: DebugDraft, project: Project, generated
     id: '', projectId: project.id, name: `${draft.method} ${name}`.slice(0, 200), method: draft.method, path, tags: [],
     status: 'active', sortOrder: 0, version: 0, createdAt: '', updatedAt: '', responses: [],
     request: {
-      headers, queryParams: query, pathParams: [], auth: { type: 'none' }, body,
+      headers, queryParams: query, pathParams: [], auth: basicAuth ? { type: 'basic', ...basicAuth } : { type: 'none' }, body,
       preRequest: configured?.source.trim() ? { ...configured, variables: [...configured.variables], outputHeaders } : undefined,
     },
   }

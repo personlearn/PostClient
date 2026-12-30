@@ -11,6 +11,7 @@ import MarkdownView from '../components/MarkdownView.vue'
 import TryItPanel from '../components/TryItPanel.vue'
 import ProjectEnvironmentSelect from '../components/ProjectEnvironmentSelect.vue'
 import { useProjectEnvironment } from '../projectEnvironment'
+import { useWorkspacePage } from '../workspace'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,6 +19,7 @@ const loading = ref(true)
 const project = ref<Project | null>(null)
 const { environment, baseUrl } = useProjectEnvironment(project)
 const endpoint = ref<EndpointDetail | null>(null)
+const { isActive, revision } = useWorkspacePage({ label: () => endpoint.value?.name })
 const editable = computed(() => !!project.value && canEditEndpoints(project.value.id))
 const activeTab = computed({
   get: () => route.query.tab === 'debug' || route.query.tab === 'history' ? route.query.tab : 'doc',
@@ -36,7 +38,7 @@ const revisions = ref<RevisionInfo[]>([])
 const revisionsLoading = ref(false)
 const revisionPreview = ref({ visible: false, title: '', content: '' })
 
-watch(() => route.params.id, async (id, _, onCleanup) => {
+watch([() => route.params.id, revision], async ([id], _, onCleanup) => {
   if (route.name !== 'endpoint-detail' || typeof id !== 'string') return
   let current = true
   onCleanup(() => { current = false })
@@ -57,7 +59,7 @@ watch(() => route.params.id, async (id, _, onCleanup) => {
   } catch (error) {
     if (!current) return
     ElMessage.error(errMsg(error))
-    void router.replace({ name: 'projects' })
+    if (isActive.value) void router.replace({ name: 'projects' })
   } finally {
     if (current) loading.value = false
   }
@@ -241,7 +243,7 @@ watch(activeTab, (t) => {
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog v-model="revisionPreview.visible" :title="'历史版本快照 · ' + revisionPreview.title" width="740px">
+    <el-dialog v-if="isActive" v-model="revisionPreview.visible" :title="'历史版本快照 · ' + revisionPreview.title" width="740px">
       <pre class="resp-body mono" style="max-height: 62vh">{{ revisionPreview.content }}</pre>
     </el-dialog>
   </div>

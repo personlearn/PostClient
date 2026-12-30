@@ -20,7 +20,6 @@ const router = createRouter({
     { path: '/endpoints/:id/edit', name: 'endpoint-edit', component: () => import('./views/EndpointEditorView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
-  scrollBehavior: () => ({ top: 0 }),
 })
 
 router.beforeEach(async to => {
