@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, Delete, Promotion, Upload } from '@element-plus/icons-vue'
+import { Clock, CopyDocument, Promotion, Upload } from '@element-plus/icons-vue'
 import { errMsg, listProjects, parseCurl, resolveProjectVariables, sendHttpRequest } from '../api'
 import { isBrowserAutoRemovedHeader, sendBrowserHttpRequest } from '../browserHttp'
 import { addHistory, historyChangedEvent, historyKey, loadHistory, newHistoryId, writeHistory, type DebugHistoryEntry } from '../debugHistory'
-import { buildDebugRequest, debugRequestUrl, emptyDraft, fromCurl, hasRedactedValues, methods, requestPayloadToCurl, requestVariables, type DebugDraft, type SendMode } from '../debugRequest'
+import { buildDebugRequest, emptyDraft, fromCurl, hasRedactedValues, methods, requestPayloadToCurl, requestVariables, type DebugDraft, type SendMode } from '../debugRequest'
 import { copyText, formatBytes } from '../markdown'
 import { emptyPreRequest, prepareScriptedRequest, scriptLimit } from '../preRequest'
 import { replaceVariables, useVariableNames } from '../projectVariables'
@@ -13,6 +13,7 @@ import { currentUser } from '../session'
 import type { HttpSendResult, Project } from '../types'
 import VariableInput from '../components/VariableInput.vue'
 import DebugRequestRows from '../components/DebugRequestRows.vue'
+import DebugHistoryPanel from '../components/DebugHistoryPanel.vue'
 import ProjectEnvironmentSelect from '../components/ProjectEnvironmentSelect.vue'
 import PreRequestEditor from '../components/PreRequestEditor.vue'
 import SaveDebugRequestDialog from '../components/SaveDebugRequestDialog.vue'
@@ -22,7 +23,9 @@ const isActive = useWorkspaceActivity()
 const key = computed(() => currentUser.value ? historyKey(currentUser.value.id) : '')
 const history = ref<DebugHistoryEntry[]>([])
 const selectedId = ref('')
-const historyCollapsed = ref(true)
+const historyOpen = ref(false)
+const historyViewport = window.matchMedia('(max-width: 960px)')
+const historyInDrawer = ref(historyViewport.matches)
 const draft = ref(emptyDraft())
 const sending = ref(false)
 const requestTab = ref('query')
@@ -52,6 +55,11 @@ const prettyBody = computed(() => {
   try { return JSON.stringify(JSON.parse(body), null, 2) } catch { return body }
 })
 const selected = computed(() => history.value.find(entry => entry.id === selectedId.value))
+const historyPanelProps = computed(() => ({ entries: history.value, selectedId: selectedId.value, sending: sending.value, error: historyError.value }))
+
+function syncHistoryLayout(event: MediaQueryListEvent) {
+  historyInDrawer.value = event.matches
+}
 
 function refreshHistory() {
   history.value = key.value ? loadHistory(key.value) : []
@@ -85,17 +93,16 @@ function syncHistory(event: StorageEvent) {
 function syncLocalHistory(event: Event) {
   if ((event as CustomEvent<string>).detail === key.value) refreshHistory()
 }
-function historyUrl(entry: DebugHistoryEntry) {
-  try { return debugRequestUrl(entry.draft) } catch { return entry.draft.url }
-}
 let expirationTimer: ReturnType<typeof setInterval>
 onMounted(() => {
+  historyViewport.addEventListener('change', syncHistoryLayout)
   window.addEventListener('storage', syncHistory)
   window.addEventListener(historyChangedEvent, syncLocalHistory)
   expirationTimer = window.setInterval(refreshHistory, 60_000)
   void listProjects().then(value => { projects.value = value }).catch(() => {})
 })
 onUnmounted(() => {
+  historyViewport.removeEventListener('change', syncHistoryLayout)
   window.removeEventListener('storage', syncHistory)
   window.removeEventListener(historyChangedEvent, syncLocalHistory)
   window.clearInterval(expirationTimer)
@@ -112,6 +119,7 @@ function newRequest() {
 
 function restore(entry: DebugHistoryEntry) {
   if (sending.value) return
+  if (historyInDrawer.value) historyOpen.value = false
   selectedId.value = entry.id
   const preRequest = entry.draft.preRequest ?? emptyPreRequest()
   draft.value = { ...entry.draft, query: entry.draft.query.map(q => ({ ...q })), headers: entry.draft.headers.map(h => ({ ...h })),
@@ -257,43 +265,21 @@ async function copyResponse() {
 
 <template>
   <div class="workbench">
-    <div class="page-head">
+    <div class="page-head workbench-head">
       <h1 class="page-title">调试台</h1>
-      <div class="workbench-actions">
-        <el-button text @click="historyCollapsed = !historyCollapsed" :aria-expanded="!historyCollapsed">
-          {{ historyCollapsed ? `请求历史${history.length ? `（${history.length}）` : ''}` : '收起历史' }}
-        </el-button>
+      <div class="workbench-actions workbench-toolbar">
         <el-button :disabled="sending" @click="newRequest">新建请求</el-button>
         <el-button :disabled="sending" @click="openCurlExport">复制 cURL</el-button>
         <el-button :disabled="sending" @click="openCurl"><el-icon><Upload /></el-icon>导入 cURL</el-button>
       </div>
+      <el-button class="history-toggle" :type="historyOpen ? 'primary' : 'default'" :plain="historyOpen"
+        :aria-expanded="historyOpen" :aria-haspopup="historyInDrawer ? 'dialog' : undefined"
+        :aria-controls="historyOpen && !historyInDrawer ? 'workbench-history' : undefined" @click="historyOpen = !historyOpen">
+        <el-icon><Clock /></el-icon>{{ historyOpen ? '收起历史' : `请求历史${history.length ? `（${history.length}）` : ''}` }}
+      </el-button>
     </div>
 
-    <div class="workbench-grid" :class="{ 'history-collapsed': historyCollapsed }">
-      <aside v-if="!historyCollapsed" class="form-card history-card" aria-label="请求历史">
-        <div class="history-heading">
-          <h2 class="section-title">请求历史</h2>
-          <el-button text type="danger" size="small" :disabled="!history.length || sending" @click="clearHistory">清空历史</el-button>
-        </div>
-        <div class="field-hint">此浏览器 · 保留 7 天</div>
-        <p v-if="!history.length" class="history-empty">暂无请求记录</p>
-        <ul v-else class="history-list">
-          <li v-for="entry in history" :key="entry.id" :class="{ selected: entry.id === selectedId }" :title="historyUrl(entry)">
-            <button type="button" class="history-item" :disabled="sending" :aria-pressed="entry.id === selectedId" @click="restore(entry)">
-              <span><strong>{{ entry.draft.method }}</strong> <span class="muted">{{ entry.status ?? '失败' }}</span></span>
-              <code>{{ historyUrl(entry) }}</code>
-              <code v-if="entry.source" class="history-source">接口 · {{ entry.source.name }}</code>
-              <small class="muted">{{ new Date(entry.createdAt).toLocaleString() }} · {{ entry.durationMs }} ms</small>
-            </button>
-            <el-button text size="small" :aria-label="`删除历史记录 ${entry.draft.method} ${entry.draft.url}`" :disabled="sending" @click="removeHistory(entry.id)">
-              <el-icon><Delete /></el-icon>
-            </el-button>
-          </li>
-        </ul>
-        <el-button v-if="selected" text type="primary" :disabled="sending" @click="saveSelected">保存为接口</el-button>
-        <el-alert v-if="historyError" :title="historyError" type="warning" :closable="false" show-icon />
-      </aside>
-
+    <div class="workbench-grid" :class="{ 'with-history-sidebar': historyOpen && !historyInDrawer }">
       <div class="workbench-main">
         <section class="form-card request-card" v-loading="sending">
           <form class="request-address" @submit.prevent="send">
@@ -382,7 +368,17 @@ async function copyResponse() {
           </el-tabs>
         </section>
       </div>
+
+      <aside v-if="historyOpen && !historyInDrawer" id="workbench-history" class="form-card history-card" aria-label="请求历史">
+        <h2 class="section-title">请求历史</h2>
+        <DebugHistoryPanel v-bind="historyPanelProps" @restore="restore" @remove="removeHistory" @clear="clearHistory" @save="saveSelected" />
+      </aside>
     </div>
+
+    <el-drawer v-if="isActive && historyInDrawer" v-model="historyOpen" title="请求历史" direction="rtl"
+      size="min(360px, 100%)" append-to-body destroy-on-close>
+      <DebugHistoryPanel v-bind="historyPanelProps" @restore="restore" @remove="removeHistory" @clear="clearHistory" @save="saveSelected" />
+    </el-drawer>
 
     <el-dialog v-if="isActive" v-model="curlExportOpen" title="当前请求的 cURL" width="min(820px, 94vw)">
       <el-input v-model="curlExportText" type="textarea" :rows="7" class="mono" readonly spellcheck="false" aria-label="生成的 cURL" />
@@ -404,20 +400,14 @@ async function copyResponse() {
 </template>
 
 <style scoped>
-.workbench-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
-.workbench-grid.history-collapsed { grid-template-columns: minmax(0, 1fr); }
+.workbench-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px 16px; }
+.workbench-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.workbench-grid.with-history-sidebar { grid-template-columns: minmax(0, 1fr) 280px; }
 .workbench-main { min-width: 0; }
 .workbench-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .workbench-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.history-card { padding: 14px; }
-.history-heading { display: flex; align-items: center; justify-content: space-between; }
-.history-heading .section-title { margin: 0; }
-.history-empty { padding: 14px 0 0; color: var(--pc-text-3); }
-.history-list { list-style: none; margin: 12px 0; padding: 0; max-height: 62vh; overflow-y: auto; }
-.history-list li { display: flex; align-items: center; border-radius: 8px; }
-.history-list li:hover, .history-list li.selected { background: var(--pc-bg); }
-.history-item { display: grid; gap: 3px; min-width: 0; flex: 1; padding: 8px; border: 0; text-align: left; color: var(--pc-text); background: none; cursor: pointer; }
-.history-item code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-card { padding: 14px; min-width: 0; }
+.history-card .section-title { margin: 0 0 4px; }
 .request-address { display: grid; grid-template-columns: 105px minmax(0, 1fr) auto; gap: 8px; }
 .send-options, .variable-scope, .body-input { margin-top: 12px; }
 .variable-scope > :deep(.el-select:first-child) { width: 190px; }
@@ -425,9 +415,9 @@ async function copyResponse() {
 .script-logs { margin-top: 12px; }
 .response-headers td { overflow-wrap: anywhere; }
 .response-headers td:first-child { width: 34%; }
-@media (max-width: 860px) {
-  .workbench-grid { grid-template-columns: minmax(0, 1fr); }
-  .history-card { order: 1; }
-  .history-list { max-height: 240px; }
+@media (max-width: 680px) {
+  .workbench-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .workbench-toolbar { grid-row: 2; grid-column: 1 / -1; }
+  .history-toggle { grid-row: 1; grid-column: 2; }
 }
 </style>
